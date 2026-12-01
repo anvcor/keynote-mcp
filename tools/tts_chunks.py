@@ -1,4 +1,4 @@
-"""把视频文稿 docx 切成 TTS 小块（见 配音.md）。
+"""把视频文稿 docx（或陪写的 文稿.md：## 章名、[图N：…] 行）切成 TTS 小块（见 配音.md）。
 
 用法: python tts_chunks.py 文稿.docx 项目/配音 --headings 镜头外观,光学设计,实拍样张,结尾
         [--max 160] [--replace 64mm=64毫米 --replace 61MP=6100万像素 ...]
@@ -22,15 +22,38 @@ a = ap.parse_args()
 
 heads = {h.strip() for h in a.headings.split(",") if h.strip()}
 reps = [r.split("=", 1) for r in a.replace]
-d = docx.Document(a.docx)
+
+
+def read_md(path):
+    """文稿.md（陪写稿格式）: `# 标题` 跳过，`## 一 章名` 是分章标题（去掉序号），`[图N：…]` 定图号，
+    其余 `[…]` 行（章节卡等）跳过，其他非空行是正文段落。产出 (图片数, 文字, 样式)。"""
+    for line in open(path, encoding="utf-8"):
+        t = line.strip()
+        if not t or t.startswith("# "):
+            continue
+        m = re.match(r"\[图(\d+)[：:]", t)
+        if m:
+            yield int(m.group(1)), "", ""
+        elif t.startswith("["):
+            continue
+        elif t.startswith("## "):
+            yield 0, re.sub(r"^[一二三四五六七八九十]+\s+", "", t[3:].strip()), "Heading 1"
+        else:
+            yield 0, t, ""
+
+
+def read_docx(path):
+    for p in docx.Document(path).paragraphs:
+        yield len(p._p.xpath(".//pic:pic")), p.text.strip(), (p.style.name if p.style is not None else "")
+
+
 chapters, fig, started = [[a.first, []]], 0, False
-for p in d.paragraphs:
-    if p._p.xpath(".//pic:pic"):
-        fig += len(p._p.xpath(".//pic:pic"))
-    t = p.text.strip()
+is_md = a.docx.lower().endswith(".md")
+for npic, t, style in (read_md(a.docx) if is_md else read_docx(a.docx)):
+    if npic:
+        fig = npic if is_md else fig + npic   # md 直接给图号；docx 数图片
     if not t:
         continue
-    style = p.style.name if p.style is not None else ""
     if t in heads or style.startswith("Heading") or style.startswith("标题"):
         if started:
             chapters.append([t, []])
