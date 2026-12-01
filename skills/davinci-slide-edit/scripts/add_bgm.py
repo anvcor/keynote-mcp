@@ -192,6 +192,11 @@ def apply(P, layout, replace):
     sub = [f for f in (root.GetSubFolderList() or []) if f.GetName() == "背景音乐"]
     folder = sub[0] if sub else mp.AddSubFolder(root, "背景音乐")
     have = {c.GetClipProperty("File Path"): c for c in (folder.GetClipList() or [])}
+    # 同名文件刚重新生成过：媒体池里的旧片段还记着旧时长（和缓存），移出后重新导入
+    regen = [have[L["file"]] for L in layout if L["file"] in have]
+    if regen and replace:
+        print("媒体池刷新同名旧片段:", len(regen), mp.DeleteClips(regen))
+        have = {k: v for k, v in have.items() if v not in regen}
     need = [L["file"] for L in layout if L["file"] not in have]
     if need:
         mp.SetCurrentFolder(folder)

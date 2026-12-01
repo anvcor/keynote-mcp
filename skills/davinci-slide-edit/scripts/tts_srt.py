@@ -12,6 +12,12 @@
 作者的字幕习惯（以往剪映导出的 SRT）：单行，句末去掉逗号句号、保留冒号分号，一般 12-16 字，
 太长的在顿号、"…时 / …上"、"的"等处拆开；字幕提前 0.1 s 出现，停顿短于 0.3 s 时首尾相接。
 --render 时用波形互相关量出成片里配音的实际位置（mp3 解码会差几十毫秒），并核对每段都对得上。
+
+对齐核对：语速异常（> 8 或 < 3.5 音节/秒）的条目会连同前后几秒的语音段一起列出来。常见的错法是一句话中间
+换气（停顿只有 0.12 s，和句号处最短的停顿差不多）被当成句界，后面几条字幕整体早一个语音段（《旷世MEX》
+「QX11 另设独立的供电接口｜与桌面模式开关」：一条 8.2 音节/秒，后面三条早了 1-1.8 s）。看列出来的语音段：
+每条字幕的开口应该落在它那句话的语音段上。错了就改 --json 里那几条的 in/out，再
+  python3 tts_srt.py 配音文件夹 --from-json 改好的.json --out 成片.srt     # 只按 json 重写 SRT，不重新对齐
 """
 import argparse, csv, glob, json, math, os, re, subprocess
 import numpy as np
@@ -26,8 +32,29 @@ ap.add_argument("--delay", type=float, help="成片里声音比 ffmpeg 解码的
 ap.add_argument("--out")
 ap.add_argument("--json", help="另存逐条明细（核对用）")
 ap.add_argument("--maxw", type=float, default=24.0, help="一行最宽（汉字=1，字母数字=0.55）")
+ap.add_argument("--from-json", help="手改过 in/out 的明细 json（--json 的输出）：只按它重写 SRT，不重新对齐")
 a = ap.parse_args()
 FF = imageio_ffmpeg.get_ffmpeg_exe()
+
+if a.from_json:
+    if not a.out:
+        raise SystemExit("--from-json 要配 --out")
+    subs_j = json.load(open(a.from_json, encoding="utf-8"))
+    def _ts(x):
+        ms = int(round(x * 1000)); h, ms = divmod(ms, 3600000); m, ms = divmod(ms, 60000); s, ms = divmod(ms, 1000)
+        return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+    def _clean(t):
+        t = t.strip()
+        while t and t[-1] in "，。、,.": t = t[:-1]
+        return t
+    bad = [n for n in range(1, len(subs_j)) if subs_j[n]["in"] < subs_j[n - 1]["out"] - 1e-3 or subs_j[n]["out"] <= subs_j[n]["in"]]
+    if bad:
+        raise SystemExit("!! 这几条和前一条重叠或长度不对: %s" % bad)
+    with open(a.out, "w", encoding="utf-8") as f:
+        for n, s in enumerate(subs_j, 1):
+            f.write("%d\n%s --> %s\n%s\n\n" % (n, _ts(round(s["in"] * 60) / 60), _ts(round(s["out"] * 60) / 60), _clean(s["text"])))
+    print("按 %s 重写 %d 条 -> %s" % (a.from_json, len(subs_j), a.out))
+    raise SystemExit
 SR, HOP = 16000, 160                      # 10 ms 一帧
 
 n_mp3 = len(glob.glob(os.path.join(a.folder, "[0-9]*.mp3")))
@@ -197,7 +224,7 @@ def clean(t):
 
 # ---------- 主流程 ----------
 rows = list(csv.DictReader(open(os.path.join(a.folder, "段落时间表.csv"), encoding="utf-8-sig")))
-subs, report = [], []
+subs, report, speech = [], [], []      # speech: 每个语音段 (mp3, 起, 止)，时间线秒，核对用
 for k, off in enumerate(a.offsets, 1):
     mp3 = os.path.join(a.folder, "%d.mp3" % k)
     txt = glob.glob(os.path.join(a.folder, "文本", "%d_*.txt" % k))[0]
@@ -211,6 +238,7 @@ for k, off in enumerate(a.offsets, 1):
         f0 = max(0, int(float(r["开始秒"]) * 100) - 10); f1 = min(len(db), int(float(r["结束秒"]) * 100) + 10)
         ph = phrases_of(par)
         ch = chunks_in(voiced, f0, f1)
+        speech += [(k, c[0] / 100 + off + a.delay, c[1] / 100 + off + a.delay) for c in ch]
         g = align(ph, ch)
         if g is None:
             raise SystemExit("对不上: %d.mp3 段 %d" % (k, pi + 1))
@@ -274,3 +302,18 @@ odd = [(s, r) for s, r in zip(merged, rate) if r > 8.0 or r < 3.5]
 print("语速异常（可能对错了位置）: %d 条" % len(odd))
 for s, r in odd[:30]:
     print("  %7.2f-%7.2f  %4.1f/s  %s" % (s["t0"], s["t1"], r, clean(s["text"])))
+if odd:
+    print("对齐核对：每条字幕的开口（入点 + 0.1 s）应落在它那句话的语音段开头。整体早/晚一个语音段的，改 --json 后用 --from-json 重写")
+    seen = set()
+for s, r in odd[:30]:
+    lo, hi = s["t0"] - 3.0, s["t1"] + 5.0
+    if any(lo < x < hi for x in seen):
+        continue
+    seen.add(s["t0"])
+    ev = [(x0, "    说话 %7.2f-%7.2f (%.2f s)" % (x0, x1, x1 - x0)) for k, x0, x1 in speech if k == s["mp3"] and lo < x0 < hi]
+    ev += [(m["in"] + 0.1, "          字幕 #%-3d %7.2f-%7.2f  %2d 音节 %4.1f/s  %s" % (
+        n + 1, m["in"], m["out"], m["syl"], m["syl"] / max(0.05, m["t1"] - m["t0"]), clean(m["text"])))
+        for n, m in enumerate(merged) if m["mp3"] == s["mp3"] and lo < m["in"] < hi]
+    print("  ---- %d.mp3 段 %d，%.1f-%.1f s" % (s["mp3"], s["par"], lo, hi))
+    for _, line in sorted(ev):
+        print(line)
