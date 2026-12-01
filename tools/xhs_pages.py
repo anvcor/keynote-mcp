@@ -25,8 +25,13 @@ ap.add_argument("--title", nargs="+", required=True, help="封面标题，每个
 ap.add_argument("--notes", type=int, default=0, help="拆成几篇；0 = 自动（最少篇数）")
 ap.add_argument("--chapters", default="", help="当作章节标题的行（逗号分隔），docx 标题样式会自动识别")
 ap.add_argument("--number", action="store_true", help="章节名前加 一 二 三…（名为「结尾」「总结」的不加）")
-ap.add_argument("--font", default=r"C:\Windows\Fonts\NotoSansSC-VF.ttf")
+ap.add_argument("--font", default=r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
+                help="字体文件；.ttc 用「路径:序号」选字重，如 Hiragino Sans GB.ttc:0")
+ap.add_argument("--font-bold", help="封面大标题的字体（不给就用 --font 的 Bold 可变轴）")
 a = ap.parse_args()
+MAC_FONT = "/System/Library/Fonts/Hiragino Sans GB.ttc"
+if not os.path.exists(a.font.rsplit(":", 1)[0] if re.search(r"\.tt[cf]:\d+$", a.font) else a.font) and os.path.exists(MAC_FONT):
+    a.font, a.font_bold = MAC_FONT + ":0", a.font_bold or MAC_FONT + ":2"   # Mac 没有 Noto Sans SC：冬青黑体 W3 / W6
 
 K = 4 / 3
 W, H = round(1080 * K), round(1440 * K)
@@ -43,7 +48,9 @@ CN_NUM = "一二三四五六七八九十"
 
 
 def font(sz, weight="Regular"):
-    f = ImageFont.truetype(a.font, sz)
+    spec = a.font_bold if weight == "Bold" and a.font_bold else a.font
+    path, idx = spec.rsplit(":", 1) if re.search(r"\.tt[cf]:\d+$", spec) else (spec, 0)
+    f = ImageFont.truetype(path, sz, index=int(idx))
     try:
         f.set_variation_by_name(weight)
     except Exception:
@@ -142,6 +149,31 @@ for it in items:
     cur.append((it, y)); y += h
 if cur:
     pages.append(cur)
+
+
+def squeeze(prev, tail):
+    """末页只剩一两行字时（《思锐AF24》最后一页只有「本就出完了。」），把它并回前一页：
+    前一页的行距和段距一起收紧（图片不动），最多收 15%，收不下就保持原样。"""
+    its = [it for it, _ in prev] + [it for it, _ in tail if it[0] != "chapter"]
+    while its and its[-1][0] == "gap":
+        its.pop()
+    fixed = sum(height(it) for it in its if it[0] == "img")
+    flex = sum(height(it) for it in its if it[0] != "img")
+    f = (BOTTOM - M - fixed) / flex if flex else 1
+    if f < 0.85:
+        return None
+    out, y = [], M
+    for it in its:
+        out.append((it, round(y))); y += height(it) * (1 if it[0] == "img" else min(f, 1))
+    return out
+
+
+last = pages[-1] if len(pages) > 1 else []
+if last and not any(it[0] in ("img", "chapter") for it, _ in last) and sum(it[0] == "line" for it, _ in last) <= 2:
+    merged = squeeze(pages[-2], last)
+    if merged:
+        pages[-2:] = [merged]
+        print("末页只有", sum(it[0] == "line" for it, _ in last), "行，已并回前一页（行距收紧）")
 
 n, cap = len(pages), MAX_IMAGES - 1
 notes = a.notes or -(-n // cap)
