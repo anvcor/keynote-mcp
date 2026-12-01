@@ -57,6 +57,26 @@ def _import():
     return IWAArchiveSegment, IWAFile, import_version
 
 
+def zip_entry(info):
+    """A copy of a ZipInfo that keeps the entry name's bytes when the archive is rewritten.
+
+    Keynote stores non-ASCII file names (e.g. Data/MK24 远摄 2 F8-186.jpg) as UTF-8 without the zip's
+    UTF-8 flag, so zipfile reads them as cp437. Writing that ZipInfo back re-encodes the cp437 text as
+    UTF-8, the name changes, Keynote no longer finds the image and drops it (seen 2026-12-01: the photo
+    on one slide went blank in the exported movie). Decode the original bytes as UTF-8 instead.
+    Read the data with the ORIGINAL info before writing with this copy.
+    """
+    out = copy.copy(info)
+    if not info.flag_bits & 0x800:
+        try:
+            name = info.filename.encode("cp437").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            name = info.filename
+        if name != info.filename:
+            out.filename = name
+    return out
+
+
 def available():
     try:
         _import()
@@ -223,7 +243,7 @@ def inject(path, specs, backup_dir=None, expected_items=None):
     with zipfile.ZipFile(tmp, "w") as zo:
         for info in z.infolist():
             data = files[info.filename].to_buffer() if info.filename in touched else z.read(info.filename)
-            zo.writestr(info, data)
+            zo.writestr(zip_entry(info), data)
     z.close()
     os.replace(tmp, path)
     return {"added": sum(1 for r in report if "effect" in r), "builds": report, "backup": backup}

@@ -9,6 +9,8 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 
+from .builds import zip_entry
+
 NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -197,5 +199,5 @@ def repair_for_keynote(src, dst):
             data = z.read(item.filename)
             if item.filename == "ppt/presentation.xml":
                 data = fixed.encode("utf-8")
-            out.writestr(item, data)
+            out.writestr(zip_entry(item), data)
     return ["presentation.xml 缺少 notesMasterIdLst（python-pptx 写备注时的常见问题），已在临时副本里补上"]

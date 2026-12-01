@@ -236,7 +236,7 @@ def write_curves(path, slide_no, zemax_image, x_max=21.6, tol=1.5, backup_dir=No
     with zipfile.ZipFile(tmp, "w") as zo:
         for info in z.infolist():
             data = files[info.filename].to_buffer() if info.filename == slide_file else z.read(info.filename)
-            zo.writestr(info, data)
+            zo.writestr(_b.zip_entry(info), data)
     z.close()
     os.replace(tmp, path)
 

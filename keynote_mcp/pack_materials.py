@@ -23,6 +23,8 @@ for _sp in glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspat
         sys.path.append(_sp)
 from PIL import Image  # noqa: E402
 
+from .builds import zip_entry  # noqa: E402
+
 MAX_SIDE = 2560
 JPEG_Q = 80
 MIN_BYTES = 200 * 1000
@@ -63,7 +65,7 @@ def recompress(src, dst):
             media = name.startswith("Data/") or name.startswith("ppt/media/")
             if media and ext in (".jpg", ".jpeg", ".png") and len(data) >= MIN_BYTES and not base.startswith("st-"):
                 data = _shrink(data, ext)
-            zo.writestr(info, data)
+            zo.writestr(zip_entry(info), data)
     return dst
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
