@@ -557,13 +557,44 @@ def flat_rims(g, sd_mm, sd_floor=None, steep_min=None):
 
 MIN_EDGE_MM = 1.0         # CODE V outlines with a minimum edge thickness (author 2026-12-05:「CODE V 原样最好，但三胶合绘图不好，
 #                           正镜边缘太薄，ET大于1mm才看起来比较好」)
+UNCOVERED_CEMENT = "step"  # a cemented surface left uncovered above a lowered partner, when it runs outward and would meet the
+#                           rim in a knife edge (35 MIX L11 behind the lowered L12, author 2026-12-06:「三胶合负镜有问题啊，也是口径比
+#                           后面正镜大出现锐角边了」): "step" = a step perpendicular to the axis at the partner's rim (CODE V draws a
+#                           negative element's smaller surface the same way); "lower" = lower that element to the partner's rim as
+#                           well when its clear apertures allow (else step); "none" = leave it
 
 
-def min_edge(g, sd_mm, min_et=MIN_EDGE_MM):
+def _runs_outward(prof, ya, lo, hi, outward, eps):
+    """True when a surface profile between heights lo and hi above the axis (plot units) moves away from its own glass
+    (outward = +1 for a back surface, -1 for a front surface), so that it meets the rim at an acute angle"""
+    xa, xb = _x_at(prof, ya + lo), _x_at(prof, ya + hi * (1 - 1e-9))
+    return xa is not None and xb is not None and (xb - xa) * outward > eps
+
+
+def _step_surface(prof, ya, lo, outward):
+    """the part of a surface profile beyond |y - axis| = lo pulled back to a step perpendicular to the axis: x never goes
+    further outward (away from the element's glass) than it is at height lo on that side"""
+    x_lo = {s: _x_at(prof, ya + s * lo) for s in (-1, 1)}
+    out = list(_clip_y(prof, ya, lo))
+    for x, y in prof:
+        d = y - ya
+        if abs(d) > lo:
+            x0 = x_lo[1 if d > 0 else -1]
+            if x0 is not None:
+                x = min(x, x0) if outward > 0 else max(x, x0)
+            out.append((x, y))
+    out.sort(key=lambda q: q[1])
+    return out
+
+
+def min_edge(g, sd_mm, min_et=MIN_EDGE_MM, uncovered=None):
     """Keep CODE V's own outlines, except where an element's rim would be thinner than min_et (positive elements, above all
     in cemented groups, which VIE carries to the group's common rim): there both surfaces are cut at the height where the
     element is exactly min_et thick, never below the element's clear apertures, and the rim is a line parallel to the axis
-    at that height. Adds g["od"], g["edge"] (mm per element) and g["et_cut"] ([(element, rim height mm, edge mm)])."""
+    at that height. A cemented surface that this leaves uncovered is treated as UNCOVERED_CEMENT says (uncovered= overrides).
+    Adds g["od"], g["edge"] (mm per element), g["et_cut"] ([(element, rim height mm, edge mm)]) and g["cement_step"]
+    ([(element, from mm, to mm)] steps drawn on uncovered cemented surfaces)."""
+    uncovered = uncovered or UNCOVERED_CEMENT
     k, ya = g["scale"] / IN_MM, g["axis_y"]
     elems = list(g["elems"])
     n_el = len(elems)
@@ -615,16 +646,51 @@ def min_edge(g, sd_mm, min_et=MIN_EDGE_MM):
         common = max(min(caps[i] for i in grp), max(floors[i] for i in grp))
         for i in grp:
             heights[i] = min(tops[i], common, caps[i]) if caps[i] < common else min(tops[i], common)
-    od, edge, cut = [], [], []
+    # a cemented surface left uncovered above a lowered partner: (taller element, side, partner) for every such pair whose
+    # surface runs outward between the two rims (else the corner is obtuse and nothing needs doing)
+    eps = 0.01 * k
+
+    def wedges():
+        out = []
+        for i in range(n_el - 1):
+            if not g["cem"][i] or abs(heights[i] - heights[i + 1]) < 1e-9:
+                continue
+            j, p, side = (i, i + 1, 1) if heights[i] > heights[i + 1] else (i + 1, i, -1)
+            prof = elems[j][1] if side > 0 else elems[j][0]
+            if _runs_outward(prof, ya, heights[p], heights[j], side, eps):
+                out.append((j, side, p))
+        return out
+
+    if uncovered == "lower":
+        for _ in range(n_el):
+            changed = False
+            for j, side, p in wedges():
+                if heights[p] >= floors[j] - 1e-9:            # its clear apertures fit under the partner's rim
+                    heights[j], changed = heights[p], True
+            if not changed:
+                break
+    steps = wedges() if uncovered in ("step", "lower") else []
+    od, edge, cut, stepped = [], [], [], []
     for i, (f, b) in enumerate(elems):
         h = heights[i]
         if h < tops[i] * (1 - 1e-9):
             g["elems"][i] = (_clip_y(f, ya, h), _clip_y(b, ya, h))
-            cut.append((i + 1, round(h / k, 2), round(thick(i, h) or 0.0, 2)))
+    for j, side, p in steps:
+        f, b = g["elems"][j]
+        if side > 0:
+            g["elems"][j] = (f, _step_surface(b, ya, heights[p], 1))
+        else:
+            g["elems"][j] = (_step_surface(f, ya, heights[p], -1), b)
+        stepped.append((j + 1, round(heights[p] / k, 2), round(heights[j] / k, 2)))
+    elems = list(g["elems"])
+    for i in range(n_el):
+        h = heights[i]
+        if h < tops[i] * (1 - 1e-9):
+            cut.append((i + 1, round(h / k, 2), round(thick(i, h * (1 - 1e-9)) or 0.0, 2)))
         od.append(h / k)
         t = thick(i, h * (1 - 1e-9))
         edge.append(t if t is not None else 0.0)
-    g["od"], g["edge"], g["et_cut"] = od, edge, cut
+    g["od"], g["edge"], g["et_cut"], g["cement_step"] = od, edge, cut, stepped
     return g
 
 
@@ -1043,7 +1109,7 @@ def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, lab
                 entry = dict(lens=os.path.basename(path), elements=len(g["elems"]), cemented_after_element=[k + 1 for k, c in enumerate(g["cem"]) if c],
                              fields=r["fields"], field_heights=[r["heights"][k - 1] for k in r["fields"]] if r["heights"] else None,
                              glass=g["glass"], vie_scale=g["scale"],
-                             rim=kind, et_cut=g.get("et_cut", []), outer_radius_mm=[round(x, 2) for x in g.get("od", [])],
+                             rim=kind, et_cut=g.get("et_cut", []), cement_step=g.get("cement_step", []), outer_radius_mm=[round(x, 2) for x in g.get("od", [])],
                              rim_thickness_mm=[round(x, 2) for x in g.get("edge", [])], overlaps=g.get("overlaps", []),
                              clamped=g.get("clamped", []), margin_mm=r.get("margin_mm", 0.0) if kind == "flat" else 0.0,
                              codev_style_surfaces=[s for s, _m in r.get("codev_style", [])] if kind == "flat" else [], **info)
