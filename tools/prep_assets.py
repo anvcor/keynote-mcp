@@ -655,7 +655,8 @@ def cmd_build(proj, only=None, skip_mtf=False):
         log("结构图：%d 支，%.1f px/mm" % (len(todo), cfg.get("px_per_mm", 14.3)))
         try:
             r = LL.export_layouts([os.path.join(proj, L["len"]) for L in todo], os.path.join(A, "layout"),
-                                  px_per_mm=cfg.get("px_per_mm", 14.3), formats=("svg", "dxf", "png"), names=[L["id"] for L in todo])
+                                  px_per_mm=cfg.get("px_per_mm", 14.3), formats=("svg", "dxf", "png"), names=[L["id"] for L in todo],
+                                  rim=[L.get("rim", "both") for L in todo])      # per lens in assets.json; default both + compare PNG, the author picks
             for L, x in zip(todo, r["lenses"]):
                 data[L["id"]]["layout"] = dict(files=x["files"], elements=x["elements"])
         except Exception as e:

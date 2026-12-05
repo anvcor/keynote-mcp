@@ -94,7 +94,7 @@ def build(a):
     import win32com.client as w
     lens = os.path.abspath(a.lens)
     run = LL.run_codev([lens])[0]
-    g = LL.attach_glass(LL.parse_layout(run["dxf"]), run["lis"])
+    g = LL.attach_glass(LL.parse_layout(run["dxf"]), run["lis"], run.get("sd") if a.rim == "flat" else None)   # same outlines as the exported SVG
     g["ray_layers"] = sorted(l for l in g["rays"] if g["rays"][l])
     tf = LL.Frame(g, px_per_mm=a.ppm)
     app = w.GetActiveObject("PowerPoint.Application")
@@ -220,6 +220,7 @@ def main():
     ap.add_argument("--focus", nargs="+", required=True, help="group:direction, e.g. 2:left")
     ap.add_argument("--prefix", default="lens")
     ap.add_argument("--row-y", type=float, default=877.0)
+    ap.add_argument("--rim", choices=("flat", "codev"), default="flat", help="element outlines: flat rims (default) or CODE V's own; must match how the SVG was exported")
     ap.add_argument("--ppm", type=float, default=14.3, help="px per mm; must match the px_per_mm the SVG was exported with (a very long lens: smaller, so the 12 mm ray lead-in fits on the page)")
     a = ap.parse_args()
     print("pages:", build(a))

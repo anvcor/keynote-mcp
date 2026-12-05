@@ -1558,7 +1558,8 @@ def h_export_lens_layout(ctx, a):
     try:
         return LL.export_layouts(lens, out, fields=a.get("fields"), zoom=int(a.get("zoom", 1)),
                                  px_per_mm=num(a.get("px_per_mm", 14.3), "px_per_mm", lo=3, hi=40),
-                                 labeled=bool(a.get("labeled", True)), formats=fmts, names=a.get("names"))
+                                 labeled=bool(a.get("labeled", True)), formats=fmts, names=a.get("names"),
+                                 rim=a.get("rim", "both"))
     except LL.LayoutError as e:
         raise PptError(str(e))
 
@@ -2015,7 +2016,9 @@ TOOLS = [
     ("export_lens_layout", "用 CODE V 把 .len 镜头文件导出 2D 结构图（无穷远位、3 个视场各上/主/下 3 条光线，含渐晕），"
                            "照美科 85MIX2 那页的样式重画成矢量图：SVG（每片镜片、每条光线单独 id，Illustrator / Keynote 可直接用）、"
                            "带玻璃名标注的 SVG、1:1 毫米 DXF（分图层）和 CODE V 原始 DXF；可选 png / pdf。"
-                           "一次可给多只镜头（同一个 CODE V 会话，同一比例、像面对齐，方便对比）。只在 Windows + CODE V 上能用；不改 .len。",
+                           "一次可给多只镜头（同一个 CODE V 会话，同一比例、像面对齐，方便对比）。只在 Windows + CODE V 上能用；不改 .len。"
+                           "默认两种镜片轮廓都出（作者要求，先对比再选）：平切口径版用常规文件名，CODE V 原样版文件名加 _cv，"
+                           "另出一张 <名>_layout_compare.png 把两版上下排在一起，交给作者挑。",
      _schema({"lens_files": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "CODE V .len 文件路径"},
               "out_dir": {"type": "string", "description": "输出文件夹（需在允许目录内）"},
               "fields": {"type": "array", "items": {"type": "integer"}, "description": "视场号（最多 3 个）；不填 = 轴上、最接近最大像高 55% 的那个、最大视场"},
@@ -2023,7 +2026,8 @@ TOOLS = [
               "formats": {"type": "array", "items": {"type": "string", "enum": ["svg", "dxf", "png", "pdf"]}, "description": "默认 svg + dxf"},
               "labeled": {"type": "boolean", "description": "同时出带玻璃名标注的版本，默认 true"},
               "px_per_mm": {"type": "number", "description": "1920x1080 画布上每毫米多少像素，默认 14.3（长镜头调小）"},
-              "names": {"type": "array", "items": {"type": "string"}, "description": "输出文件名前缀，默认用 .len 文件名"}},
+              "names": {"type": "array", "items": {"type": "string"}, "description": "输出文件名前缀，默认用 .len 文件名"},
+              "rim": {"type": "string", "enum": ["both", "flat", "codev"], "description": "镜片轮廓：both（默认，两版都出 + 对比图）、flat（每面画到自身通光口径、外缘平切，同 lens-bench）、codev（CODE V 原样，各面延伸到同一外径）"}},
              ["lens_files", "out_dir"]), h_export_lens_layout),
     ("list_references", "查看作者近期成品文稿（Keynote 导出的 .pptx 版，页号和原稿一致）：每份的页数、各类页面（章节卡、MTF 图、纵向像差图、"
                         "频响图、产品介绍页……）在第几页、每页的主要文字，以及缩略图目录。做新页前可以先找找他以前怎么做的。",

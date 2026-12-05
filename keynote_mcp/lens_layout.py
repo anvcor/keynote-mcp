@@ -159,6 +159,18 @@ def glass_surfaces(lis):
     return out
 
 
+def _semi_apertures(eng):
+    """[MAP of S1 .. Sn] in mm: CODE V's clear semi-aperture of every surface (user CIR, else the default aperture from the
+    reference rays), the largest over all zoom / focus positions. [] if the engine does not answer."""
+    def val(expr):
+        m = re.search(r"=\s*([-+]?\d+\.?\d*(?:[eE][-+]?\d+)?)", eng.cmd("EVA " + expr, check=False))
+        return float(m.group(1)) if m else 0.0
+    try:
+        return [val("(MAP S%d)" % s) for s in range(1, int(val("(NUM S)")) + 1)]
+    except Exception:
+        return []
+
+
 def run_codev(lens_files, fields=None, zoom=1, ray_ext=12.0, log=None):
     """-> list of dict(dxf=<text>, lis=<text>, fields=[...]) for each .len, using one engine."""
     res = []
@@ -169,6 +181,7 @@ def run_codev(lens_files, fields=None, zoom=1, ray_ext=12.0, log=None):
             shutil.copyfile(path, os.path.join(eng.dir, stem + ".len"))
             eng.cmd("RES " + stem)
             lis = eng.cmd("LIS", check=False)
+            sd = _semi_apertures(eng)                  # before ZOO 1: MAP is the largest over all focus / zoom positions
             sel, n, heights = pick_fields(lis, fields)
             if zoom == 1:
                 eng.cmd("ZOO 1", check=False)          # only position 1 -> one DXF instead of one per focus state
@@ -187,7 +200,7 @@ def run_codev(lens_files, fields=None, zoom=1, ray_ext=12.0, log=None):
             f = next((c for c in cands if os.path.isfile(c)), None)
             if not f:
                 raise LayoutError("CODE V 没有生成 DXF（%s）" % path)
-            res.append(dict(dxf=open(f, encoding="latin-1").read(), lis=lis, fields=sel, heights=heights, n_fields=n))
+            res.append(dict(dxf=open(f, encoding="latin-1").read(), lis=lis, fields=sel, heights=heights, n_fields=n, sd=sd))
             if log:
                 log("%s: fields %s" % (os.path.basename(path), sel))
     finally:
@@ -305,7 +318,9 @@ def parse_layout(dxf_text):
     return dict(elems=elems, stop=ticks, img=img, axis_y=axis_y, rays=rays, scale=scale)
 
 
-def attach_glass(g, lis):
+def attach_glass(g, lis, sd=None):
+    """glass names / surface numbers / cemented flags for the parsed elements. With sd (run_codev()[i]["sd"], the clear
+    semi-aperture of every surface in mm) the element outlines are redrawn with flat rims, see flat_rims()."""
     gl = glass_surfaces(lis)
     if len(gl) != len(g["elems"]):
         raise LayoutError("镜片数对不上：LIS 里 %d 片玻璃，DXF 里 %d 个镜片（反射面 / 非序列系统暂不支持）" % (len(gl), len(g["elems"])))
@@ -313,7 +328,93 @@ def attach_glass(g, lis):
     g["surf"] = [x[0] for x in gl]
     g["cem"] = [gl[i + 1][0] == gl[i][0] + 1 for i in range(len(gl) - 1)]      # next glass on the very next surface
     g["plate"] = [len(f) == 2 and len(b) == 2 for f, b in g["elems"]]            # flat-flat = filter / cover glass: no label
+    if sd:
+        flat_rims(g, sd)
     return g
+
+
+def _clip_y(prof, ya, semi):
+    """surface profile (bottom -> top, plot inch) cut to |y - axis| <= semi; the two new end points are interpolated"""
+    out = []
+    for a, b in zip(prof, prof[1:]):
+        da, db = a[1] - ya, b[1] - ya
+        if abs(da) <= semi:
+            out.append(a)
+        for lim in (-semi, semi):
+            if (da - lim) * (db - lim) < 0:
+                t = (lim - da) / (db - da)
+                out.append((a[0] + t * (b[0] - a[0]), ya + lim))
+    if abs(prof[-1][1] - ya) <= semi:
+        out.append(prof[-1])
+    out.sort(key=lambda q: q[1])
+    return out
+
+
+def _x_at(prof, y):
+    """x of a profile (bottom -> top) at height y; None outside it"""
+    for a, b in zip(prof, prof[1:]):
+        if a[1] <= y <= b[1]:
+            return a[0] if b[1] == a[1] else a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])
+    return None
+
+
+def flat_rims(g, sd_mm):
+    """Redraw every element the way optical drawings (and lens-bench) show it: a surface follows its sag only inside its own clear
+    semi-aperture, then goes straight out, perpendicular to the axis, to the element's outer radius = the larger of its two
+    semi-apertures; the rim is a line parallel to the axis. CODE V's VIE instead continues both surfaces along their curves to a
+    common oversized rim, which gives the positive elements of cemented groups knife edges (Meike 35/1.2 MIX: L5, L7, L10, L12).
+
+    sd_mm[s - 1] = clear semi-aperture of surface s in mm (run_codev()[i]["sd"]). Adds g["od"] (outer radius per element, mm),
+    g["edge"] (rim thickness per element, mm) and g["overlaps"] ([(element, next element, gap mm)] where two air-spaced
+    neighbours would run into each other: fix the apertures in CODE V then, see 结构图规范.md)."""
+    k, ya = g["scale"] / IN_MM, g["axis_y"]
+    od, edge = [], []
+    for i, (f, b) in enumerate(g["elems"]):
+        s = g["surf"][i]
+        semis = [sd_mm[j] * k if 0 <= j < len(sd_mm) else 0.0 for j in (s - 1, s)]
+        if min(semis) <= 0 or g["plate"][i]:                  # no aperture known for one side, or a cover glass / filter (its
+            #                                                   aperture is arbitrary, often smaller than the image): keep CODE V's outline
+            od.append(max(abs(q[1] - ya) for q in list(f) + list(b)) / k)
+            edge.append((b[-1][0] - f[-1][0]) / k)
+            continue
+        R = max(semis)
+        new = []
+        for prof, semi in zip((f, b), semis):
+            p = _clip_y(prof, ya, semi)
+            if len(p) < 2:
+                p = list(prof)
+            if max(q[0] for q in p) - min(q[0] for q in p) < 1e-9:        # plane surface: one straight line, rim included
+                p = [(p[0][0], ya - R), (p[-1][0], ya + R)]
+            elif R > semi * (1 + 1e-9):
+                p = [(p[0][0], ya - R)] + p + [(p[-1][0], ya + R)]
+            new.append(p)
+        g["elems"][i] = (new[0], new[1])
+        od.append(R / k)
+        edge.append((new[1][-1][0] - new[0][-1][0]) / k)
+    g["od"], g["edge"] = od, edge
+    g["overlaps"] = []
+    for i in range(len(g["elems"]) - 1):
+        if g["cem"][i]:
+            continue
+        back, front = g["elems"][i][1], g["elems"][i + 1][0]
+        h = min(od[i], od[i + 1]) * k
+        gaps = []
+        for n in range(41):
+            y = ya - h + 2 * h * n / 40.0
+            xa, xb = _x_at(back, y), _x_at(front, y)
+            if xa is not None and xb is not None:
+                gaps.append((xb - xa) / k)
+        if gaps and min(gaps) < -0.01:
+            g["overlaps"].append((i + 1, i + 2, round(min(gaps), 3)))
+    return g
+
+
+def cement_line(g, i):
+    """the cemented surface between element i and i + 1 (0-based): where both are flat-rimmed, only as far out as the smaller one"""
+    prof = g["elems"][i][1]
+    if g.get("od"):
+        prof = _clip_y(prof, g["axis_y"], min(g["od"][i], g["od"][i + 1]) * g["scale"] / IN_MM) or prof
+    return prof
 
 
 # --------------------------------------------------------------------- SVG ---
@@ -432,7 +533,7 @@ def make_svg(g, tf, labels=False, title="", outline=False):
         o.append('<path id="E%02d_%s" d="%s"/>' % (i + 1, g["glass"][i], _path(elem_poly(f, b), tf, True)))
     o.append("</g>")
     o.append('<g id="cemented_surfaces" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1.3" stroke-linejoin="round">')
-    o += ['<path d="%s"/>' % _path(g["elems"][i][1], tf) for i, c in enumerate(g["cem"]) if c]
+    o += ['<path d="%s"/>' % _path(cement_line(g, i), tf) for i, c in enumerate(g["cem"]) if c]
     o.append("</g>")
     x0 = min(p[0][0] for lay in g["rays"].values() for p in lay)
     a, e = tf(x0, g["axis_y"]), tf(g["img"][0][0], g["axis_y"])
@@ -553,7 +654,7 @@ def make_dxf_mm(g):
                   "40", "1.8", "1", ("COVER " if g["plate"][i] else "") + g["glass"][i]])
     for i, c in enumerate(g["cem"]):
         if c:
-            poly("CEMENT", [t(p) for p in g["elems"][i][1]])
+            poly("CEMENT", [t(p) for p in cement_line(g, i)])
     for lay, name in zip(g["ray_layers"], ("RAYS_F1_ONAXIS", "RAYS_F2_MID", "RAYS_F3_FULL")):
         for p in g["rays"][lay]:
             poly(name, [t(q) for q in p])
@@ -586,10 +687,62 @@ def render(svg_text, png=None, pdf=None):
     return done
 
 
+def _svg_image(svg_text, zoom=1.0):
+    """SVG string -> PIL RGBA image (PyMuPDF); None when PyMuPDF / Pillow are missing"""
+    try:
+        try:
+            import pymupdf as fitz
+        except ImportError:
+            import fitz
+        from PIL import Image
+    except ImportError:
+        return None
+    pix = fitz.open(stream=svg_text.encode("utf-8"), filetype="svg")[0].get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True)
+    return Image.frombytes("RGBA", (pix.width, pix.height), pix.samples)
+
+
+def make_compare_png(variants, path, zoom=1.0):
+    """Both outline styles of one lens stacked on the slide grey (#2C2C2C), each with its label, so the author can pick one.
+    variants = [(label, g, tf), ...]. Returns the path, or None when PyMuPDF / Pillow are missing."""
+    from_svg = [(lab, _svg_image(make_svg(g, tf, False, lab, outline=True), zoom)) for lab, g, tf in variants]
+    if any(im is None for _, im in from_svg):
+        return None
+    from PIL import Image, ImageDraw, ImageFont
+    boxes = [im.getchannel("A").getbbox() for _, im in from_svg]
+    y0, y1 = min(b[1] for b in boxes) - int(24 * zoom), max(b[3] for b in boxes) + int(24 * zoom)
+    W, band = from_svg[0][1].width, y1 - y0
+    head = int(56 * zoom)
+    sheet = Image.new("RGB", (W, (band + head) * len(from_svg)), (0x2C, 0x2C, 0x2C))
+    font = None
+    for name in ("msyh.ttc", "msyhl.ttc", "simhei.ttf", "arial.ttf"):
+        try:
+            font = ImageFont.truetype(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", name), int(30 * zoom))
+            break
+        except OSError:
+            continue
+    d = ImageDraw.Draw(sheet)
+    for k, (lab, im) in enumerate(from_svg):
+        top = k * (band + head)
+        d.text((int(40 * zoom), top + int(12 * zoom)), lab, fill=(0xFF, 0xFF, 0xFF), font=font)
+        tile = Image.new("RGBA", (W, band), (0x2C, 0x2C, 0x2C, 255))
+        tile.alpha_composite(im.crop((0, y0, W, y1)))
+        sheet.paste(tile.convert("RGB"), (0, top + head))
+    sheet.save(path)
+    return path
+
+
 # ------------------------------------------------------------------- driver ---
 
+RIM_LABELS = {"flat": "A  平切口径（每面画到自身通光口径，外缘平切）", "codev": "B  CODE V 原样（各面延伸到同一外径）"}
+
+
 def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, labeled=True, formats=("svg", "dxf"),
-                   names=None, log=None):
+                   names=None, log=None, rim="both"):
+    """rim: "both" (default, the author's rule since 2026-12-05: 「以后镜头Layout两个版本都做吧。得对比看看再选择」) = the flat-rim
+    drawing under the usual names plus CODE V's own outlines under <stem>_cv_*, and <stem>_layout_compare.png with both stacked;
+    "flat" = every surface drawn to its own clear aperture with flat rims (flat_rims); "codev" = CODE V's own outlines (surfaces
+    continued to a common oversized rim). One value for all lenses, or a list with one value per lens."""
+    rims = list(rim) if isinstance(rim, (list, tuple)) else [rim] * len(lens_files)
     t0 = time.time()
     lens_files = [os.path.normpath(p) for p in lens_files]
     for p in lens_files:
@@ -601,14 +754,10 @@ def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, lab
     results = []
     for i, (path, r) in enumerate(zip(lens_files, runs)):
         stem = (names[i] if names and i < len(names) else os.path.splitext(os.path.basename(path))[0])
-        g = attach_glass(parse_layout(r["dxf"]), r["lis"])
-        used = sorted(l for l in g["rays"] if g["rays"][l])
-        if len(used) != len(r["fields"]):
-            # an on-axis field loses its chief ray in VIE, so layers can only be missing when fields were hidden by CODE V itself
-            raise LayoutError("DXF 里的视场层 %s 和选的视场 %s 对不上" % (used, r["fields"]))
-        g["ray_layers"] = used
-        tf = Frame(g, px_per_mm=px_per_mm)
-        files = []
+        if rims[i] not in ("both", "flat", "codev"):
+            raise LayoutError("rim 只能是 both / flat / codev：%s" % rims[i])
+        variants = [("flat", stem), ("codev", stem + "_cv")] if rims[i] == "both" else [(rims[i], stem)]
+        files, entry, drawn = [], None, []
 
         def put(name, text, mode="w"):
             p = os.path.join(out_dir, name)
@@ -617,29 +766,49 @@ def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, lab
             files.append(p)
             return p
 
-        info = {}
-        raw = put("%s_CODEV_z%d.dxf" % (stem, zoom), r["dxf"])
-        if "dxf" in formats:
-            txt, info = make_dxf_mm(g)
-            put("%s_layout_mm.dxf" % stem, txt)
-        want_raster = [f for f in ("png", "pdf") if f in formats]
-        for lab in ([False, True] if labeled else [False]):
-            suf = "_labeled" if lab else ""
-            svg = make_svg(g, tf, lab, stem + suf)
-            if "svg" in formats:
-                put("%s_layout%s.svg" % (stem, suf), svg)
-                if not lab:
-                    ps, pinfo = make_svg_ppt(g, tf, stem)
-                    put("%s_layout_ppt.svg" % stem, ps)
-                    info["ppt_svg"] = pinfo
-            if want_raster:
-                rs = make_svg(g, tf, lab, stem + suf, outline=True)
-                png = os.path.join(out_dir, "%s_layout%s.png" % (stem, suf)) if "png" in want_raster else None
-                pdf = os.path.join(out_dir, "%s_layout%s.pdf" % (stem, suf)) if "pdf" in want_raster else None
-                for fmt, p in zip(render(rs, png, pdf), [x for x in (png, pdf) if x]):
-                    files.append(p)
-        results.append(dict(lens=os.path.basename(path), elements=len(g["elems"]), cemented_after_element=[i + 1 for i, c in enumerate(g["cem"]) if c],
-                            fields=r["fields"], field_heights=[r["heights"][k - 1] for k in r["fields"]] if r["heights"] else None,
-                            glass=g["glass"], vie_scale=g["scale"], files=files, **info))
+        put("%s_CODEV_z%d.dxf" % (stem, zoom), r["dxf"])
+        for kind, vstem in variants:
+            g = attach_glass(parse_layout(r["dxf"]), r["lis"], r.get("sd") if kind == "flat" else None)
+            used = sorted(l for l in g["rays"] if g["rays"][l])
+            if len(used) != len(r["fields"]):
+                # an on-axis field loses its chief ray in VIE, so layers can only be missing when fields were hidden by CODE V itself
+                raise LayoutError("DXF 里的视场层 %s 和选的视场 %s 对不上" % (used, r["fields"]))
+            g["ray_layers"] = used
+            tf = Frame(g, px_per_mm=px_per_mm)
+            drawn.append((RIM_LABELS[kind], g, tf))
+            info = {}
+            if "dxf" in formats:
+                txt, info = make_dxf_mm(g)
+                put("%s_layout_mm.dxf" % vstem, txt)
+            want_raster = [f for f in ("png", "pdf") if f in formats]
+            for lab in ([False, True] if labeled else [False]):
+                suf = "_labeled" if lab else ""
+                svg = make_svg(g, tf, lab, vstem + suf)
+                if "svg" in formats:
+                    put("%s_layout%s.svg" % (vstem, suf), svg)
+                    if not lab:
+                        ps, pinfo = make_svg_ppt(g, tf, vstem)
+                        put("%s_layout_ppt.svg" % vstem, ps)
+                        info["ppt_svg"] = pinfo
+                if want_raster:
+                    rs = make_svg(g, tf, lab, vstem + suf, outline=True)
+                    png = os.path.join(out_dir, "%s_layout%s.png" % (vstem, suf)) if "png" in want_raster else None
+                    pdf = os.path.join(out_dir, "%s_layout%s.pdf" % (vstem, suf)) if "pdf" in want_raster else None
+                    for fmt, p in zip(render(rs, png, pdf), [x for x in (png, pdf) if x]):
+                        files.append(p)
+            if entry is None:                          # the first variant is the primary one (usual file names)
+                entry = dict(lens=os.path.basename(path), elements=len(g["elems"]), cemented_after_element=[k + 1 for k, c in enumerate(g["cem"]) if c],
+                             fields=r["fields"], field_heights=[r["heights"][k - 1] for k in r["fields"]] if r["heights"] else None,
+                             glass=g["glass"], vie_scale=g["scale"],
+                             rim="flat" if g.get("od") else "codev", outer_radius_mm=[round(x, 2) for x in g.get("od", [])],
+                             rim_thickness_mm=[round(x, 2) for x in g.get("edge", [])], overlaps=g.get("overlaps", []), **info)
+        if len(drawn) == 2:
+            cmp_png = make_compare_png(drawn, os.path.join(out_dir, "%s_layout_compare.png" % stem))
+            if cmp_png:
+                files.append(cmp_png)
+                entry["compare_png"] = cmp_png
+        entry["variants"] = {kind: vstem for kind, vstem in variants}
+        entry["files"] = files
+        results.append(entry)
     return dict(lenses=results, out_dir=out_dir, canvas="1920x1080, %.1f px/mm, image plane at x=1832, axis at y=540 (page centre line)" % px_per_mm,
                 seconds=dict(codev=round(t1 - t0, 1), drawing=round(time.time() - t1, 1)))
