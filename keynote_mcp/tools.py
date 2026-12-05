@@ -10,7 +10,7 @@ import tempfile
 import time
 import uuid
 
-from . import osa
+from . import feishu, osa
 from .mp4info import movie_info
 from .osa import KeynoteError
 from .script_md import parse as parse_script, tag_of
@@ -2084,7 +2084,23 @@ TOOLS = [
      _schema({"code": {"type": "string"}, "timeout": {"type": "integer"}}, ["code"]), h_run_applescript),
 ]
 
-READ_ONLY = {"keynote_status", "list_themes", "get_deck", "get_slide", "view_slide", "export_status", "read_zemax_mtf", "list_builds", "list_references"}
+
+# Feishu sync (shared with the PowerPoint backend; only the notes access differs).
+def _feishu_read_notes(ctx, document):
+    deck = _deck(ctx, document)
+    doc = deck.get("document") or {}
+    return doc.get("path") or doc.get("name"), [s.get("notes") or "" for s in deck["slides"]]
+
+
+def _feishu_write_notes(ctx, document, changes):
+    for s, t in sorted(changes.items()):
+        h_set_notes(ctx, {"document": document, "slide": s, "text": t})
+
+
+_FS = dict(zip(("feishu_pull", "frame_status"), feishu.make_handlers(_feishu_read_notes, _feishu_write_notes)))
+TOOLS += [(n, d, s, _FS[n]) for n, d, s in feishu.tool_specs(_schema, DOC)]
+
+READ_ONLY = {"keynote_status", "list_themes", "get_deck", "get_slide", "view_slide", "export_status", "read_zemax_mtf", "list_builds", "list_references", "frame_status"}
 
 
 EXPORT_DESC_NO_MOVIE = ("导出文稿：pdf、png/jpeg/tiff（逐页图片，存进一个文件夹，可直接当文稿配图）、pptx。"

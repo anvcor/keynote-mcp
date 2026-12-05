@@ -15,6 +15,9 @@ marker or heading, are what gets read over that slide.
 import re
 
 FIG_RE = re.compile(r"^\s*[\[【]\s*图\s*([0-9]+[a-zA-Z]?)\s*(?:[：:]\s*(.*?))?\s*[\]】]\s*(.*)$")
+# [图?：…] marks a frame that has no number yet (feishu_pull writes these for frames the
+# author added in Feishu). Its text must not run into the previous figure.
+PENDING_RE = re.compile(r"^\s*[\[【]\s*图\s*[?？]")
 HEAD_RE = re.compile(r"^\s*(#{1,6})\s+(.*\S)\s*$")
 TAG_RE = re.compile(r"[\[【]\s*图\s*([0-9]+[a-zA-Z]?)")
 
@@ -37,6 +40,9 @@ def parse(text):
                 section = name
                 sections.append({"section": name, "before_fig": None})
             cur = None
+            continue
+        if PENDING_RE.match(line):
+            cur = {"fig": None, "paragraphs": []}  # collected, not returned
             continue
         m = FIG_RE.match(line)
         if m:

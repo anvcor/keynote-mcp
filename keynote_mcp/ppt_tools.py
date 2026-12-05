@@ -18,6 +18,7 @@ import time
 import uuid
 import zipfile
 
+from . import feishu
 from .pptx_info import ANIM_RE
 from .script_md import parse as parse_script, tag_of
 
@@ -2047,7 +2048,26 @@ TOOLS = [
               "overwrite": {"type": "boolean"}}, ["format"]), h_export),
 ]
 
-READ_ONLY = {"keynote_status", "get_deck", "get_slide", "view_slide", "read_zemax_mtf", "list_builds", "list_references"}
+
+# Feishu sync (shared with the Keynote backend; only the notes access differs).
+def _feishu_read_notes(ctx, document):
+    if ctx.app(start=False) is None:
+        raise PptError("PowerPoint 没有在运行")
+    d = find_doc(ctx, document)
+    return doc_path(d) or d.Name, [get_notes(d.Slides.Item(i)) for i in range(1, d.Slides.Count + 1)]
+
+
+def _feishu_write_notes(ctx, document, changes):
+    d = find_doc(ctx, document)
+    guard(ctx, d)
+    for s, t in sorted(changes.items()):
+        set_notes_text(d.Slides.Item(s), t)
+
+
+_FS = dict(zip(("feishu_pull", "frame_status"), feishu.make_handlers(_feishu_read_notes, _feishu_write_notes)))
+TOOLS += [(n, d, s, _FS[n]) for n, d, s in feishu.tool_specs(_schema, DOC)]
+
+READ_ONLY = {"keynote_status", "get_deck", "get_slide", "view_slide", "read_zemax_mtf", "list_builds", "list_references", "frame_status"}
 # Tools after which the deck is saved automatically (PowerPoint has no autosave for local files).
 NO_AUTOSAVE = READ_ONLY | {"save_presentation", "close_presentation", "create_presentation", "open_presentation", "export", "export_lens_layout"}
 SUBTITLE_CHECKED = {"add_text", "add_image", "add_shape", "add_line", "add_table", "update_item"}
