@@ -65,6 +65,11 @@ def add_page(deck, after, png, brand=None, model=None):
     pres = next(p for p in app.Presentations if p.Name == os.path.basename(deck))
     prev = pres.Slides(after)
     s = prev.Duplicate()(1) if prev.Shapes.Count == 0 else pres.Slides.AddSlide(after + 1, prev.CustomLayout)
+    for k in range(s.Shapes.Count, 0, -1):             # AddSlide brings the layout's empty placeholders (title / text): drop them
+        if s.Shapes(k).Type == 14:                     # msoPlaceholder
+            s.Shapes(k).Delete()
+    t, pt = s.SlideShowTransition, prev.SlideShowTransition
+    t.EntryEffect, t.Duration = pt.EntryEffect, pt.Duration       # AddSlide gives no transition: keep the deck's 0.5 s smooth
     s.FollowMasterBackground = prev.FollowMasterBackground
     if not prev.FollowMasterBackground:
         s.Background.Fill.Solid()
