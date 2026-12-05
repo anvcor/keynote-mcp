@@ -171,8 +171,78 @@ def _semi_apertures(eng):
         return []
 
 
-def run_codev(lens_files, fields=None, zoom=1, ray_ext=12.0, log=None):
-    """-> list of dict(dxf=<text>, lis=<text>, fields=[...]) for each .len, using one engine."""
+FLAT_MARGIN_MM = 1.0      # flat-rim drawings: every surface drawn this far beyond its clear aperture (author 2026-12-05:
+#                           「能不能在lens-bench风格的Layout基础上再延伸1mm？」)
+NEGATIVE_SMALL_SURFACE = "step"   # "step": a negative element's small surface ends like every other one (MAP + margin, radial
+#                                   step); "curve": it follows its curve outward (_codev_style_surfaces). "curve" made a spike on
+#                                   25 MIX L1 (author: 「不行啊，直接变成尖刺了」), so it is off until he picks a look.
+
+
+def _plate_surfaces(lis):
+    """surfaces of flat-flat glass elements (cover glass, filters): both radii INFINITY in the LIS dump"""
+    rdy = {}
+    for ln in lis.splitlines():
+        m = re.match(r"^\s*(\d+):\s+(\S+)\s", ln)
+        if m:
+            rdy[int(m.group(1))] = m.group(2).upper()
+    out = set()
+    for s, _g in glass_surfaces(lis):
+        if rdy.get(s, "").startswith("INF") and rdy.get(s + 1, "").startswith("INF"):
+            out |= {s, s + 1}
+    return out
+
+
+def _codev_style_surfaces(g, sd_mm):
+    """[(surface, semi-aperture mm)] that the flat-rim drawing continues along their curve, CODE V style (author 2026-12-05:
+    「负镜的小口径那一个表面可以参考code v的风格」): for every negative element (edge thicker than the centre, measured at the
+    smaller of its two clear apertures on the plain VIE profiles) the surface with the smaller clear aperture, when it faces
+    air, is drawn out to the element's outer radius instead of ending in a radial step. A concave surface only gets further
+    from the other surface as it goes out, so no knife edge appears; positive elements keep the flat step."""
+    k, ya = g["scale"] / IN_MM, g["axis_y"]
+    out = []
+    for i, (f, b) in enumerate(g["elems"]):
+        if g["plate"][i]:
+            continue
+        s = g["surf"][i]
+        if not (0 < s < len(sd_mm)) or min(sd_mm[s - 1], sd_mm[s]) <= 0:
+            continue
+        m_f, m_b = sd_mm[s - 1], sd_mm[s]
+        h = min(m_f, m_b) * k
+        xf0, xb0, xf1, xb1 = _x_at(f, ya), _x_at(b, ya), _x_at(f, ya + h), _x_at(b, ya + h)
+        if None in (xf0, xb0, xf1, xb1) or (xb1 - xf1) <= (xb0 - xf0):
+            continue                                              # positive (or plano) element: keep the flat step
+        front_air = not (i > 0 and g["cem"][i - 1])
+        back_air = not (i < len(g["cem"]) and g["cem"][i])
+        small = s if m_f < m_b else s + 1
+        if (small == s and front_air) or (small == s + 1 and back_air):
+            out.append((small, max(m_f, m_b)))
+    return out
+
+
+def _vie_dxf(eng, tag, sel, n, ray_ext, zoom, path):
+    eng.cmd("GRA %s" % tag)
+    eng.cmd("VIE")
+    eng.cmd("ERI %g" % -abs(ray_ext))
+    for k in range(1, n + 1):
+        if k not in sel:
+            eng.cmd("FLD F%d N" % k)
+    for k, col in zip(sel, ("RED", "GRE", "BLU")):
+        eng.cmd("FLD F%d %s" % (k, col))
+    eng.cmd("GO")
+    eng.cmd("GRA t")
+    eng.cmd("GCV DXF %s.plt" % tag)
+    cands = [os.path.join(eng.dir, "%s.dxf" % tag), os.path.join(eng.dir, "%s_P%d.dxf" % (tag, zoom))]
+    f = next((c for c in cands if os.path.isfile(c)), None)
+    if not f:
+        raise LayoutError("CODE V 没有生成 DXF（%s）" % path)
+    return open(f, encoding="latin-1").read()
+
+
+def run_codev(lens_files, fields=None, zoom=1, ray_ext=12.0, log=None, margin_mm=0.0):
+    """-> list of dict(dxf=<text>, lis=<text>, fields=[...], sd=[MAP per surface]) for each .len, using one engine.
+    margin_mm > 0 adds dxf_flat / sd_flat: a second VIE of the same (temporary) lens with CIR = MAP + margin on every lens
+    surface (cover glass and stop untouched), so the flat-rim drawing has CODE V's exact surface profiles out to the wider
+    aperture instead of an extrapolation. The rays are the same: they stay inside MAP."""
     res = []
     eng = CodeV()
     try:
@@ -185,22 +255,33 @@ def run_codev(lens_files, fields=None, zoom=1, ray_ext=12.0, log=None):
             sel, n, heights = pick_fields(lis, fields)
             if zoom == 1:
                 eng.cmd("ZOO 1", check=False)          # only position 1 -> one DXF instead of one per focus state
-            eng.cmd("GRA %s_v" % stem)
-            eng.cmd("VIE")
-            eng.cmd("ERI %g" % -abs(ray_ext))
-            hide = [k for k in range(1, n + 1) if k not in sel]
-            for k in hide:
-                eng.cmd("FLD F%d N" % k)
-            for k, col in zip(sel, ("RED", "GRE", "BLU")):
-                eng.cmd("FLD F%d %s" % (k, col))
-            eng.cmd("GO")
-            eng.cmd("GRA t")
-            eng.cmd("GCV DXF %s_v.plt" % stem)
-            cands = [os.path.join(eng.dir, "%s_v.dxf" % stem), os.path.join(eng.dir, "%s_v_P%d.dxf" % (stem, zoom))]
-            f = next((c for c in cands if os.path.isfile(c)), None)
-            if not f:
-                raise LayoutError("CODE V 没有生成 DXF（%s）" % path)
-            res.append(dict(dxf=open(f, encoding="latin-1").read(), lis=lis, fields=sel, heights=heights, n_fields=n, sd=sd))
+            item = dict(dxf=_vie_dxf(eng, stem + "_v", sel, n, ray_ext, zoom, path), lis=lis, fields=sel, heights=heights,
+                        n_fields=n, sd=sd)
+            if margin_mm and sd:
+                plates = _plate_surfaces(lis)
+                lens_surf = sorted({x for s, _g in glass_surfaces(lis) for x in (s, s + 1)} - plates)
+                sd_flat = list(sd)
+                for s in lens_surf:
+                    if 0 < s <= len(sd) and sd[s - 1] > 0:
+                        sd_flat[s - 1] = sd[s - 1] + margin_mm
+                item["codev_style"] = []
+                if NEGATIVE_SMALL_SURFACE == "curve":  # negative elements: the smaller air-facing surface goes on along its
+                    try:                               # curve toward the element's outer radius
+                        g0 = attach_glass(parse_layout(item["dxf"]), lis)
+                        item["codev_style"] = _codev_style_surfaces(g0, sd)
+                    except LayoutError:
+                        item["codev_style"] = []
+                item["steep_min"] = {}
+                for s, semi in item["codev_style"]:
+                    item["steep_min"][s] = sd_flat[s - 1]         # never shorter than the plain flat-rim drawing
+                    sd_flat[s - 1] = semi + margin_mm              # CODE V draws the curve this far; flat_rims cuts it where it gets steep
+                for s in lens_surf:
+                    if 0 < s <= len(sd) and sd[s - 1] > 0:
+                        eng.cmd("CIR S%d %.4f" % (s, sd_flat[s - 1]), check=False)
+                item["dxf_flat"] = _vie_dxf(eng, stem + "_w", sel, n, ray_ext, zoom, path)
+                item["sd_flat"] = sd_flat
+                item["margin_mm"] = margin_mm
+            res.append(item)
             if log:
                 log("%s: fields %s" % (os.path.basename(path), sel))
     finally:
@@ -318,9 +399,10 @@ def parse_layout(dxf_text):
     return dict(elems=elems, stop=ticks, img=img, axis_y=axis_y, rays=rays, scale=scale)
 
 
-def attach_glass(g, lis, sd=None):
+def attach_glass(g, lis, sd=None, sd_floor=None, steep_min=None, min_et=None):
     """glass names / surface numbers / cemented flags for the parsed elements. With sd (run_codev()[i]["sd"], the clear
-    semi-aperture of every surface in mm) the element outlines are redrawn with flat rims, see flat_rims()."""
+    semi-aperture of every surface in mm, or sd_flat for the widened drawing) the element outlines are redrawn with flat rims,
+    see flat_rims(); sd_floor = the plain clear apertures, below which a widened surface is never cut back."""
     gl = glass_surfaces(lis)
     if len(gl) != len(g["elems"]):
         raise LayoutError("镜片数对不上：LIS 里 %d 片玻璃，DXF 里 %d 个镜片（反射面 / 非序列系统暂不支持）" % (len(gl), len(g["elems"])))
@@ -328,8 +410,10 @@ def attach_glass(g, lis, sd=None):
     g["surf"] = [x[0] for x in gl]
     g["cem"] = [gl[i + 1][0] == gl[i][0] + 1 for i in range(len(gl) - 1)]      # next glass on the very next surface
     g["plate"] = [len(f) == 2 and len(b) == 2 for f, b in g["elems"]]            # flat-flat = filter / cover glass: no label
-    if sd:
-        flat_rims(g, sd)
+    if sd and min_et:
+        min_edge(g, sd, min_et)                  # CODE V outlines, thin rims raised to min_et
+    elif sd:
+        flat_rims(g, sd, sd_floor, steep_min)
     return g
 
 
@@ -358,25 +442,87 @@ def _x_at(prof, y):
     return None
 
 
-def flat_rims(g, sd_mm):
+def _first_contact(back, front, ya, h, steps=200):
+    """lowest height above the axis (plot units, <= h) at which the front profile of the next element reaches the back profile
+    of this one (gap <= 0); None when they stay apart up to h"""
+    prev = None
+    for n in range(steps + 1):
+        y = ya + h * n / steps
+        xa, xb = _x_at(back, y), _x_at(front, y)
+        if xa is None or xb is None:
+            continue
+        gap = xb - xa
+        if gap <= 0:
+            if prev is None:
+                return y - ya
+            (y0, g0) = prev                          # interpolate the crossing between the last two samples
+            return (y0 + (y - y0) * g0 / (g0 - gap)) - ya
+        prev = (y, gap)
+    return None
+
+
+def _steep_height(prof, ya, slope=1.0):
+    """height above the axis (plot units) where an upper-half profile first gets steeper than `slope` (|dx/dy|, 1 = 45 deg to
+    the axis); None when it never does"""
+    p = sorted((q for q in prof if q[1] >= ya - 1e-12), key=lambda q: q[1])
+    for a, b in zip(p, p[1:]):
+        dy = b[1] - a[1]
+        if dy > 1e-12 and abs(b[0] - a[0]) / dy >= slope:
+            return a[1] - ya
+    return None
+
+
+def flat_rims(g, sd_mm, sd_floor=None, steep_min=None):
     """Redraw every element the way optical drawings (and lens-bench) show it: a surface follows its sag only inside its own clear
     semi-aperture, then goes straight out, perpendicular to the axis, to the element's outer radius = the larger of its two
     semi-apertures; the rim is a line parallel to the axis. CODE V's VIE instead continues both surfaces along their curves to a
     common oversized rim, which gives the positive elements of cemented groups knife edges (Meike 35/1.2 MIX: L5, L7, L10, L12).
 
-    sd_mm[s - 1] = clear semi-aperture of surface s in mm (run_codev()[i]["sd"]). Adds g["od"] (outer radius per element, mm),
-    g["edge"] (rim thickness per element, mm) and g["overlaps"] ([(element, next element, gap mm)] where two air-spaced
-    neighbours would run into each other: fix the apertures in CODE V then, see 结构图规范.md)."""
+    sd_mm[s - 1] = semi-aperture to draw surface s to, in mm (run_codev()[i]["sd"], or "sd_flat" = clear aperture + margin).
+    With sd_floor (the plain clear apertures) a widened surface that would run into the facing surface of an air-spaced neighbour
+    is cut back to the height where the two touch, never below its clear aperture (lens-bench clamps the same way).
+    Adds g["od"] (outer radius per element, mm), g["edge"] (rim thickness per element, mm) and g["overlaps"] ([(element, next
+    element, gap mm)] where two air-spaced neighbours run into each other inside their clear apertures: fix the apertures in
+    CODE V then, see 结构图规范.md), g["clamped"] ([(element, next element, height mm)] for the cut-back pairs)."""
     k, ya = g["scale"] / IN_MM, g["axis_y"]
-    od, edge = [], []
-    for i, (f, b) in enumerate(g["elems"]):
+    orig = list(g["elems"])
+    semis_all = []
+    for i in range(len(orig)):
         s = g["surf"][i]
         semis = [sd_mm[j] * k if 0 <= j < len(sd_mm) else 0.0 for j in (s - 1, s)]
-        if min(semis) <= 0 or g["plate"][i]:                  # no aperture known for one side, or a cover glass / filter (its
+        if steep_min and min(semis) > 0:
+            # a negative element's small surface (author: 「负镜的小口径那一个表面可以参考code v的风格」) follows its curve
+            # outward, but only while it is flatter than 45 deg; carried all the way to the rim a strongly curved concave
+            # surface turns into a spike (「不行啊，直接变成尖刺了」, 25 MIX L1). The rest of the height is a short radial step.
+            for j, surf in enumerate((s, s + 1)):
+                if surf in steep_min:
+                    h = _steep_height(orig[i][j], ya)
+                    if h is not None:
+                        semis[j] = max(steep_min[surf] * k, min(semis[j], h))
+        semis_all.append(None if min(semis) <= 0 or g["plate"][i] else semis)
+    g["clamped"] = []
+    if sd_floor:
+        for i in range(len(orig) - 1):
+            if g["cem"][i] or semis_all[i] is None or semis_all[i + 1] is None:
+                continue
+            h = min(semis_all[i][1], semis_all[i + 1][0])
+            y = _first_contact(orig[i][1], orig[i + 1][0], ya, h)
+            if y is None:
+                continue
+            y = max(y - 0.02 * k, 0.0)                         # stop a hairline short of the contact
+            s1, s2 = g["surf"][i] + 1, g["surf"][i + 1]
+            floors = [sd_floor[s - 1] * k if 0 < s <= len(sd_floor) else 0.0 for s in (s1, s2)]
+            semis_all[i][1] = min(semis_all[i][1], max(y, floors[0]))
+            semis_all[i + 1][0] = min(semis_all[i + 1][0], max(y, floors[1]))
+            g["clamped"].append((i + 1, i + 2, round(y / k, 3)))
+    od, edge = [], []
+    for i, (f, b) in enumerate(orig):
+        if semis_all[i] is None:                               # no aperture known for one side, or a cover glass / filter (its
             #                                                   aperture is arbitrary, often smaller than the image): keep CODE V's outline
             od.append(max(abs(q[1] - ya) for q in list(f) + list(b)) / k)
             edge.append((b[-1][0] - f[-1][0]) / k)
             continue
+        semis = semis_all[i]
         R = max(semis)
         new = []
         for prof, semi in zip((f, b), semis):
@@ -406,6 +552,79 @@ def flat_rims(g, sd_mm):
                 gaps.append((xb - xa) / k)
         if gaps and min(gaps) < -0.01:
             g["overlaps"].append((i + 1, i + 2, round(min(gaps), 3)))
+    return g
+
+
+MIN_EDGE_MM = 1.0         # CODE V outlines with a minimum edge thickness (author 2026-12-05:「CODE V 原样最好，但三胶合绘图不好，
+#                           正镜边缘太薄，ET大于1mm才看起来比较好」)
+
+
+def min_edge(g, sd_mm, min_et=MIN_EDGE_MM):
+    """Keep CODE V's own outlines, except where an element's rim would be thinner than min_et (positive elements, above all
+    in cemented groups, which VIE carries to the group's common rim): there both surfaces are cut at the height where the
+    element is exactly min_et thick, never below the element's clear apertures, and the rim is a line parallel to the axis
+    at that height. Adds g["od"], g["edge"] (mm per element) and g["et_cut"] ([(element, rim height mm, edge mm)])."""
+    k, ya = g["scale"] / IN_MM, g["axis_y"]
+    elems = list(g["elems"])
+    n_el = len(elems)
+
+    def thick(i, y):
+        f, b = elems[i]
+        xa, xb = _x_at(f, ya + y), _x_at(b, ya + y)
+        return None if xa is None or xb is None else (xb - xa) / k
+
+    tops, floors, caps = [], [], []
+    for i, (f, b) in enumerate(elems):
+        top = max(abs(q[1] - ya) for q in list(f) + list(b))
+        s = g["surf"][i]
+        floor = max(sd_mm[s - 1], sd_mm[s]) * k if 0 < s < len(sd_mm) else 0.0    # never cut into a clear aperture
+        cap = top
+        t_top = thick(i, top * (1 - 1e-9))
+        if not g["plate"][i] and t_top is not None and t_top < min_et:
+            n, prev, ystar = 400, None, 0.0
+            for j in range(n + 1):
+                y = top * j / n
+                t = thick(i, y)
+                if t is None:
+                    break
+                if t < min_et:
+                    if prev is not None:                      # interpolate the height where the thickness is min_et
+                        y0, t0 = prev
+                        ystar = y0 + (y - y0) * (t0 - min_et) / (t0 - t)
+                    break
+                prev, ystar = (y, t), y
+            cap = max(min(ystar, top), floor)
+        tops.append(top)
+        floors.append(floor)
+        caps.append(cap)
+    # cemented groups keep one common rim as CODE V draws them: the highest height at which every element of the group still
+    # has min_et of edge (caps), but not below any clear aperture of the group; an element that cannot reach min_et there
+    # is lowered on its own (to its cap, which is never below its own clear aperture)
+    groups, cur = [], [0]
+    for i in range(1, n_el):
+        if g["cem"][i - 1]:
+            cur.append(i)
+        else:
+            groups.append(cur)
+            cur = [i]
+    groups.append(cur)
+    heights = list(tops)
+    for grp in groups:
+        if all(caps[i] >= tops[i] for i in grp):
+            continue                                          # nothing too thin: CODE V's outline untouched
+        common = max(min(caps[i] for i in grp), max(floors[i] for i in grp))
+        for i in grp:
+            heights[i] = min(tops[i], common, caps[i]) if caps[i] < common else min(tops[i], common)
+    od, edge, cut = [], [], []
+    for i, (f, b) in enumerate(elems):
+        h = heights[i]
+        if h < tops[i] * (1 - 1e-9):
+            g["elems"][i] = (_clip_y(f, ya, h), _clip_y(b, ya, h))
+            cut.append((i + 1, round(h / k, 2), round(thick(i, h) or 0.0, 2)))
+        od.append(h / k)
+        t = thick(i, h * (1 - 1e-9))
+        edge.append(t if t is not None else 0.0)
+    g["od"], g["edge"], g["et_cut"] = od, edge, cut
     return g
 
 
@@ -733,15 +952,30 @@ def make_compare_png(variants, path, zoom=1.0):
 
 # ------------------------------------------------------------------- driver ---
 
-RIM_LABELS = {"flat": "A  平切口径（每面画到自身通光口径，外缘平切）", "codev": "B  CODE V 原样（各面延伸到同一外径）"}
+RIM_LABELS = {"codev_et": "A  CODE V 原样，边厚不足 %g mm 的镜片外缘降到边厚 %g mm",
+              "flat": "A  平切口径（每面画到自身通光口径外 %g mm，外缘平切）", "codev": "B  CODE V 原样（各面延伸到同一外径）"}
+RIM_KINDS = ("both", "codev_et", "codev", "flat")
+
+
+def flat_source(run):
+    """(dxf text, semi-apertures, floor, steep_min) for a flat-rim drawing: the widened VIE (CIR = MAP + margin) when
+    run_codev made one; floor = the plain clear apertures (a widened surface is cut back where it would touch its neighbour,
+    never below these); steep_min = {surface: shortest semi} for the negative elements' small surfaces that follow their curve
+    until it gets steep (see flat_rims)"""
+    if "dxf_flat" in run:
+        return run["dxf_flat"], run["sd_flat"], run.get("sd"), run.get("steep_min") or None
+    return run["dxf"], run.get("sd"), None, None
 
 
 def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, labeled=True, formats=("svg", "dxf"),
-                   names=None, log=None, rim="both"):
-    """rim: "both" (default, the author's rule since 2026-12-05: 「以后镜头Layout两个版本都做吧。得对比看看再选择」) = the flat-rim
-    drawing under the usual names plus CODE V's own outlines under <stem>_cv_*, and <stem>_layout_compare.png with both stacked;
-    "flat" = every surface drawn to its own clear aperture with flat rims (flat_rims); "codev" = CODE V's own outlines (surfaces
-    continued to a common oversized rim). One value for all lenses, or a list with one value per lens."""
+                   names=None, log=None, rim="both", rim_margin_mm=FLAT_MARGIN_MM):
+    """rim (one value for all lenses, or a list with one per lens):
+    "codev_et" = CODE V's own outlines with every rim at least MIN_EDGE_MM thick (min_edge; the author's pick 2026-12-05:
+        「CODE V 原样最好，但三胶合绘图不好，正镜边缘太薄，ET大于1mm才看起来比较好」);
+    "codev" = CODE V's own outlines (surfaces continued to a common oversized rim);
+    "flat" = every surface drawn rim_margin_mm beyond its own clear aperture with flat rims (flat_rims, lens-bench style);
+    "both" (default; the author's rule 「以后镜头Layout两个版本都做吧。得对比看看再选择」) = "codev_et" under the usual names
+        plus "codev" under <stem>_cv_*, and <stem>_layout_compare.png with both stacked."""
     rims = list(rim) if isinstance(rim, (list, tuple)) else [rim] * len(lens_files)
     t0 = time.time()
     lens_files = [os.path.normpath(p) for p in lens_files]
@@ -749,14 +983,15 @@ def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, lab
         if not os.path.isfile(p):
             raise LayoutError("找不到镜头文件：%s" % p)
     os.makedirs(out_dir, exist_ok=True)
-    runs = run_codev(lens_files, fields=fields, zoom=zoom, log=log)
+    runs = run_codev(lens_files, fields=fields, zoom=zoom, log=log,
+                     margin_mm=rim_margin_mm if any(r == "flat" for r in rims) else 0.0)
     t1 = time.time()
     results = []
     for i, (path, r) in enumerate(zip(lens_files, runs)):
         stem = (names[i] if names and i < len(names) else os.path.splitext(os.path.basename(path))[0])
-        if rims[i] not in ("both", "flat", "codev"):
-            raise LayoutError("rim 只能是 both / flat / codev：%s" % rims[i])
-        variants = [("flat", stem), ("codev", stem + "_cv")] if rims[i] == "both" else [(rims[i], stem)]
+        if rims[i] not in RIM_KINDS:
+            raise LayoutError("rim 只能是 %s：%s" % (" / ".join(RIM_KINDS), rims[i]))
+        variants = [("codev_et", stem), ("codev", stem + "_cv")] if rims[i] == "both" else [(rims[i], stem)]
         files, entry, drawn = [], None, []
 
         def put(name, text, mode="w"):
@@ -768,14 +1003,22 @@ def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, lab
 
         put("%s_CODEV_z%d.dxf" % (stem, zoom), r["dxf"])
         for kind, vstem in variants:
-            g = attach_glass(parse_layout(r["dxf"]), r["lis"], r.get("sd") if kind == "flat" else None)
+            if kind == "flat":
+                dxf, sdv, floor, steep = flat_source(r)
+                g = attach_glass(parse_layout(dxf), r["lis"], sdv, floor, steep)
+            elif kind == "codev_et":
+                g = attach_glass(parse_layout(r["dxf"]), r["lis"], r.get("sd"), min_et=MIN_EDGE_MM)
+            else:
+                g = attach_glass(parse_layout(r["dxf"]), r["lis"], None)
             used = sorted(l for l in g["rays"] if g["rays"][l])
             if len(used) != len(r["fields"]):
                 # an on-axis field loses its chief ray in VIE, so layers can only be missing when fields were hidden by CODE V itself
                 raise LayoutError("DXF 里的视场层 %s 和选的视场 %s 对不上" % (used, r["fields"]))
             g["ray_layers"] = used
             tf = Frame(g, px_per_mm=px_per_mm)
-            drawn.append((RIM_LABELS[kind], g, tf))
+            label = {"flat": lambda: RIM_LABELS["flat"] % r.get("margin_mm", 0.0),
+                     "codev_et": lambda: RIM_LABELS["codev_et"] % (MIN_EDGE_MM, MIN_EDGE_MM)}.get(kind, lambda: RIM_LABELS[kind])()
+            drawn.append((label, g, tf))
             info = {}
             if "dxf" in formats:
                 txt, info = make_dxf_mm(g)
@@ -800,8 +1043,10 @@ def export_layouts(lens_files, out_dir, fields=None, zoom=1, px_per_mm=14.3, lab
                 entry = dict(lens=os.path.basename(path), elements=len(g["elems"]), cemented_after_element=[k + 1 for k, c in enumerate(g["cem"]) if c],
                              fields=r["fields"], field_heights=[r["heights"][k - 1] for k in r["fields"]] if r["heights"] else None,
                              glass=g["glass"], vie_scale=g["scale"],
-                             rim="flat" if g.get("od") else "codev", outer_radius_mm=[round(x, 2) for x in g.get("od", [])],
-                             rim_thickness_mm=[round(x, 2) for x in g.get("edge", [])], overlaps=g.get("overlaps", []), **info)
+                             rim=kind, et_cut=g.get("et_cut", []), outer_radius_mm=[round(x, 2) for x in g.get("od", [])],
+                             rim_thickness_mm=[round(x, 2) for x in g.get("edge", [])], overlaps=g.get("overlaps", []),
+                             clamped=g.get("clamped", []), margin_mm=r.get("margin_mm", 0.0) if kind == "flat" else 0.0,
+                             codev_style_surfaces=[s for s, _m in r.get("codev_style", [])] if kind == "flat" else [], **info)
         if len(drawn) == 2:
             cmp_png = make_compare_png(drawn, os.path.join(out_dir, "%s_layout_compare.png" % stem))
             if cmp_png:

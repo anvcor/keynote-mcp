@@ -267,11 +267,11 @@ python tools/prep_assets.py init  <课题文件夹>   # 扫 .len、专利 PDF �
 python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE V 会话；--only 只重做某几支，--no-mtf 只要数据卡和结构图
 ```
 
-`assets.json` 里每支镜头一行：`id`（短名，如 `meike58f12`）、名字、`.len`、`role`（`main` 主角 / `compare` 对比，只出结构图和数据卡）、专利 PDF，可选 `rim`（结构图轮廓，见下文「镜头结构图」：不写 = `both`，两版都出 + 对比图；作者选定后写 `flat` 或 `codev`）。`build` 的产物：
+`assets.json` 里每支镜头一行：`id`（短名，如 `meike58f12`）、名字、`.len`、`role`（`main` 主角 / `compare` 对比，只出结构图和数据卡）、专利 PDF，可选 `rim`（结构图轮廓，见下文「镜头结构图」：不写 = `both`，两版都出 + 对比图；作者选定后写 `codev_et` 或 `codev`）。`build` 的产物：
 
 | 文件 | 内容 |
 |---|---|
-| `assets/layout/<id>_layout*.svg/png/dxf`、`<id>_cv_layout*`、`<id>_layout_compare.png` | `export_lens_layout` 的结构图，所有镜头同一 px/mm、像面对齐，直接能并排比；平切口径版、CODE V 原样版（`_cv`）和两版上下对比图 |
+| `assets/layout/<id>_layout*.svg/png/dxf`、`<id>_cv_layout*`、`<id>_layout_compare.png` | `export_lens_layout` 的结构图，所有镜头同一 px/mm、像面对齐，直接能并排比；CODE V 原样 + 边厚 ≥ 1 mm 版、CODE V 原样版（`_cv`）和两版上下对比图 |
 | `assets/mtf/<id>_MTF_vs_Field_<位置>.png` + `_data.txt` | 主角镜头每个对焦位置（`.len` 的 ZOOM 位置和标题）的 MTF vs Field，作者的 VOD 光谱 |
 | `assets/patent/<专利号>_p<k>.png` | 专利首页和附图页（图片占比大、文字少的页） |
 | `assets/facts.json` | 一次 `LIS` 解析出的数据卡：片组、胶合、保护玻璃、每片玻璃的 nd / νd（由 LIS 的折射率表算）、ED（νd≥75）、高折射率（nd≥1.9）、非球面面号、压铸料猜测；对焦组（按 ZOOM 里变化的间隔切分）和每个位置的移动量；每个位置的物距（物→S1、物→像面）、倍率、焦距、工作 F 数、半视角、入瞳；MTF 在 0 / 0.5 / 0.7 / 1.0 视场的 S / T |
@@ -408,15 +408,16 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 - **画什么**：无穷远位（`zoom=1`），3 个视场各画上 / 主 / 下 3 条真实光线（VIE 的参考光线，含文件里写的渐晕）。默认视场 = 轴上、最接近最大像高 55% 的那个、最大视场，可用 `fields` 指定。`ERI -12` 让入射光线从镜头前面 12 mm 画起。
 - **输出**（每只镜头）：`<名>_layout.svg`（每片镜片、每条光线单独 id，Illustrator / Keynote 直接用）、`<名>_layout_labeled.svg`（加玻璃名和折线箭头，文字 -50° 自动错开不重叠）、`<名>_layout_mm.dxf`（1:1 毫米、R12 ASCII，图层 LENS / CEMENT / RAYS_F1_ONAXIS / RAYS_F2_MID / RAYS_F3_FULL / STOP / IMAGE_PLANE / AXIS / GLASS_TEXT，原点在第一面顶点）、`<名>_CODEV_z1.dxf`（CODE V 原始导出，单位是绘图英寸，比例写在 `Scale:` 文字里，每只镜头不一样）。
 - **两种镜片轮廓，默认都出，作者对比后再选**（2026-12-05，作者原话「以后镜头Layout两个版本都做吧。得对比看看再选择」）：
-  - **A 平切口径**（`rim="flat"`，用常规文件名）：每个面只按面型画到自己的通光半口径（CODE V 的 `(MAP Sk)`，各对焦位置里最大的那个），口径以外垂直光轴平切到这片镜片的外径（前后两面半口径里大的那个），外缘是平行光轴的直线；胶合组每片外径各自分级，胶合线只画到较小的那片。和 lens-bench 的 Layout 同一种画法。
+  - **A CODE V 原样 + 边厚 ≥ 1 mm**（`rim="codev_et"`，用常规文件名，作者的最终选择：「CODE V 原样最好，但三胶合绘图不好，正镜边缘太薄，ET大于1mm才看起来比较好」）：保留 VIE 的轮廓；只有外缘边厚不到 1 mm（`MIN_EDGE_MM`）的镜片，在边厚正好 1 mm 的高度把两个面一起截平，但不会截进它自己的通光口径（`(MAP Sk)`）。胶合组共用一个外缘高度（取组内各片截平高度里最小的，再不低于组内最大的通光口径），否则中间的负片会伸出来成一个小尖。结果里的 `et_cut` 列出被降低的镜片（片号、外缘半高 mm、降低后的边厚 mm），美科 35 MIX 是 L4–L5、L10–L11 两组胶合和 L12，25 MIX 是 L8–L10 三胶合。
   - **B CODE V 原样**（`rim="codev"`，文件名加 `_cv`，如 `<名>_cv_layout.svg`）：VIE 的轮廓，一片镜片（胶合组是整组）的各个面沿曲面延伸到同一个放大过的外径。胶合组里的正片会被拉成刀口，美科 35 / 25 MIX 的三胶合最明显。
-  - `rim="both"`（默认）两版都出，另出一张 `<名>_layout_compare.png`：上 A、下 B，贴在 #2C2C2C 上，给作者挑。选定后在课题的 `assets.json` 里给这支镜头写 `"rim": "flat"` 或 `"codev"`，`tools/layout_pages.py` 用对应的 `--rim`（材料页的箭头、非球面提亮要和插进去的 SVG 是同一套轮廓）。
-  - 保护玻璃 / 滤镜（平板）两版都保持 CODE V 画的高度：它的口径常常是默认值，比像面还小。
-  - 结果里多了 `variants`、`compare_png`、`outer_radius_mm`、`rim_thickness_mm`（每片外径和边厚）和 `overlaps`（空气间隔的相邻两片平切后撞在一起的地方；不为空就去 CODE V 里固定口径，见 [结构图规范.md](结构图规范.md)「口径与渐晕」）。
+  - `rim="both"`（默认）两版都出，另出一张 `<名>_layout_compare.png`：上 A、下 B，贴在 #2C2C2C 上，给作者挑。选定后在课题的 `assets.json` 里给这支镜头写 `"rim": "codev_et"` 或 `"codev"`，`tools/layout_pages.py` 用对应的 `--rim`（材料页的箭头、非球面提亮要和插进去的 SVG 是同一套轮廓）。美科三剑客里 58 MIX 和唯卓仕 56 作者要求保持 B。
+  - 还有一种 **平切口径**（`rim="flat"`，只在单独指定时出）：每个面只按面型画到通光半口径外 1 mm（`FLAT_MARGIN_MM`），再垂直光轴平切到这片镜片的外径，和 lens-bench 的 Layout 同一种画法。作者试过后没有采用（负片小口径面平切后像台阶，改成沿曲面延伸又成了尖刺），留着备用；它的结果里有 `margin_mm` 和 `overlaps`（空气间隔的相邻两片平切后撞在一起的地方，见 [结构图规范.md](结构图规范.md)「口径与渐晕」）。
+  - 保护玻璃 / 滤镜（平板）各版都保持 CODE V 画的高度：它的口径常常是默认值，比像面还小。
+  - 结果里多了 `variants`、`compare_png`、`et_cut`、`outer_radius_mm`、`rim_thickness_mm`（每片外径和边厚）。
 - **多只镜头一次给**：同一个 CODE V 会话、同一比例（默认 14.3 px/mm）、像面对齐在 x=1832，放在一起能直接比大小。`rim` 可以按镜头给一个列表。
 - **速度**：CODE V 启动约 10 秒，每只镜头不到 1 秒，两只镜头合计约 13 秒（含 PNG / PDF）。比起每只镜头单独起一次 CODE V、每个对焦位各导一个 DXF，只用一个会话、`ZOO 1` 只画位置 1。
 - **限制**：只支持序列、透射系统（镜片数要和 `LIS` 里的玻璃数对得上）；玻璃名是 CODE V 里的牌号（去掉 `_HOYA` 之类的厂家后缀），不一定是厂家官方写法；非球面标记没画；写出的位置要在允许目录里。
-- 也可以不通过 MCP 直接用：`python -c "from keynote_mcp.lens_layout import export_layouts; export_layouts([r'a.len', r'b.len'], r'out', formats=('svg','dxf','png'))"`（加 `rim='flat'` / `'codev'` 只出一版）。
+- 也可以不通过 MCP 直接用：`python -c "from keynote_mcp.lens_layout import export_layouts; export_layouts([r'a.len', r'b.len'], r'out', formats=('svg','dxf','png'))"`（加 `rim='codev_et'` / `'codev'` / `'flat'` 只出一版）。
 
 ### PowerPoint 复制的内容在飞书里粘贴不上
 
@@ -573,7 +574,7 @@ keynote-mcp/
                            ppt_clip_cleaner.py   PowerPoint 复制后飞书能粘贴（启动 / 停止 .bat）
                            prep_assets.py        开题备料：结构图、各对焦位置 MTF、专利页、数据卡 facts.json、素材清单.md
                            cutout.py             PhotoCraft 产品抠图（白底魔棒 / AI 去背景 / 框选对象），出 #2C2C2C 预览
-                           layout_pages.py       结构图三连页（结构 / 对焦箭头 / 材料），--ppm 改比例，--rim flat|codev 选镜片轮廓
+                           layout_pages.py       结构图三连页（结构 / 对焦箭头 / 材料），--ppm 改比例，--rim codev_et|codev|flat 选镜片轮廓
                            datasheet_page.py     Surface Datasheet 页（面数据表 + 非球面表 + 小结构图）
                            mtf_vs_field_page.py  CODE V 出 MTF vs Field 图并做成页，--pre 先跑 CODE V 命令（如图题）
                            web_screenshot.py     无头 Chrome 按页面尺寸截网页（可先跑 JS，--scale 2 出 4K）
