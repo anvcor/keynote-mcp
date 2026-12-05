@@ -311,6 +311,13 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 
 飞书里的图片名不当图号用。作者自己导出的图片名可能和图号对不上，比如《美科MIX三剑客》里 `fig06.png` 是图7。只有 keynote-mcp 上传时起的 `kmcp-fig-N.png` 会直接当图号。测试：`python test/test_feishu.py`。
 
+**写进飞书**（作者 2026-12-05 起的要求：每一帧做完、自检没问题就自动贴进去，有问题先改再贴）：
+
+- **格式**：图和段落交替，不写 `[图N]` 行；图是这一帧第一页的 1920×1080 PNG，文件名 `kmcp-fig-N.png`。
+- **章节标题**：一级标题 + 居中对齐，不加背景色（作者截图核对过，《美科MIX三剑客》的「一 / 二 / 三 MEIKE AF … MIX」都是这样）。标题文字和 `文稿.md` 的 `##` 节标题、PPT 的 `chapter_card` 一字不差。做法：文末段落结尾回车得到空行 → 在 `document.activeElement` 上 dispatch 一个 paste，`clipboardData` 里放 `text/html` 的 `<h1>标题</h1>` 和 `text/plain` → 它变成一级标题 → 光标还在标题里时按 ctrl+shift+e 居中。用块模型核对：`rootBlockModel.children` 最后一块 `type === 'heading1'`、`snapshot.align === 'center'`。`<h1>` 里写的 `style="text-align:center"` 会被飞书丢掉，居中只能靠快捷键或工具栏。
+- **贴图 + 段落**：JS Range 把光标放到最后一段最后一个文字节点末尾（先确认光标后面没有字符，`focus({preventScroll: true})`，否则页面会跳到文首）→ paste 图片文件（隐藏 file input + `file_upload` 传进页面）→ 等几秒，光标会落在图后的新空块里 → paste `text/plain` 段落。
+- **作者也在改**：他的光标是段落里一个 `contenteditable=false` 的名字标签（`.sync-cursor-name`），读文字前去掉它；他在哪一段就不动那一段，只在文末追加，追加前确认最后一块仍是上一帧的段落。贴完页面显示「已经保存到云端」，再 `feishu_pull` 一次，新帧对上图号才算完。
+
 ## 动画：能做什么、不能做什么
 
 - **能做**：所有转场，包括神奇移动和溶解；对象的位置、尺寸、旋转、透明度、文字、换图。你 95% 的转场是神奇移动，这部分都能用脚本完成。
