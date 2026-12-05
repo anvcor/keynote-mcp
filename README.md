@@ -8,7 +8,8 @@
 
 | 步骤 | 谁来做 | 用到的 |
 |---|---|---|
-| 1. 开题、逐帧陪写 `文稿.md` | Claude 陪作者写 | [skills/lens-video-script](skills/lens-video-script/SKILL.md) |
+| 0. 开题备料：结构图、各对焦距离 MTF、专利页、每支镜头的数据卡和出页命令 | Claude 跑 `tools/prep_assets.py`（Windows + CODE V） | 「开题备料」一节 |
+| 1. 开题、逐帧陪写 `文稿.md`；每帧前 `feishu_pull` 收回作者在飞书里的改动 | Claude 陪作者写 | [skills/lens-video-script](skills/lens-video-script/SKILL.md)、「飞书同步」一节 |
 | 2. 按 `[图N]` 做 Keynote 页和动画，段落写进演讲者备注 | Claude 调用本仓库的 Keynote MCP | `add_slide` `add_image` `add_text` `magic_move_step` `chapter_card` `set_notes`；[结构图规范.md](结构图规范.md)、[MTF页规范.md](MTF页规范.md) |
 | 　在 Windows 上时：先做 PowerPoint 草稿，再到 Mac 上 `import_pptx` 重做 | 同上 | 「Windows」一节、[经验/35之月.md](经验/35之月.md)、[经验/星曜35APO.md](经验/星曜35APO.md)、[经验/思锐AF24.md](经验/思锐AF24.md) |
 | 3. 检查效果 | Claude 先自查，再由作者审核 | `view_slide`（把页面渲染成图片给 Claude 看） |
@@ -230,6 +231,8 @@ claude mcp add keynote --scope user -e KEYNOTE_MCP_ROOTS=/Users/anvcor/KeynoteMC
 | `update_item` / `delete_items` | 改对象（移动、缩放、旋转、透明度、改字、换图、锁定；`highlight` 把一段文字标红）、删对象 |
 | `set_notes` | 写演讲者备注 |
 | `sync_notes_from_script` | 读 `文稿.md`，把每个 `[图N：…]` 后的段落写进对应页的备注 |
+| `feishu_pull` | 把作者在飞书里改过的现稿同步回来（飞书为准）：按图N 对帧，重写 `文稿.md` 和备注，报告他改了哪几帧、怎么改的。见下文「飞书同步」 |
+| `frame_status` | 对账：每个图N 的页号，以及 `文稿.md`、备注、飞书三处是否一致（只读，不用浏览器） |
 | `set_transition` | 转场：神奇移动、溶解等 40 多种，时长、延迟、自动或点按 |
 | `add_builds` | 加构件动画：线条描绘、逐字淡入移动；出场方式可选点按、与上一个同时、在上一个之后 |
 | `list_builds` | 列出每页已有的构件动画 |
@@ -254,6 +257,59 @@ claude mcp add keynote --scope user -e KEYNOTE_MCP_ROOTS=/Users/anvcor/KeynoteMC
 - 「导出第 5 到第 9 页的 PNG，给图文版当配图。」
 
 lens-video-script 里每段前的 `[图N：…]`，可以直接作为页的备注开头。`sync_notes_from_script` 默认就是按备注里的 `[图N]` 标签去对应页。
+
+## 开题备料：`tools/prep_assets.py`
+
+协作的节奏是「制图然后写文段」：每一帧要一张图，段落里要几处数字。以前图是写到哪一帧才临时出，数字临时去 CODE V 里查。现在课题卡一定，先把能算的素材一次做齐（Windows + CODE V，专利页要 PyMuPDF）：
+
+```
+python tools/prep_assets.py init  <课题文件夹>   # 扫 .len、专利 PDF → assets.json 草稿（跳过 _TR / _tol 公差版）
+python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE V 会话；--only 只重做某几支，--no-mtf 只要数据卡和结构图
+```
+
+`assets.json` 里每支镜头一行：`id`（短名，如 `meike58f12`）、名字、`.len`、`role`（`main` 主角 / `compare` 对比，只出结构图和数据卡）、专利 PDF。`build` 的产物：
+
+| 文件 | 内容 |
+|---|---|
+| `assets/layout/<id>_layout*.svg/png/dxf` | `export_lens_layout` 的结构图，所有镜头同一 px/mm、像面对齐，直接能并排比 |
+| `assets/mtf/<id>_MTF_vs_Field_<位置>.png` + `_data.txt` | 主角镜头每个对焦位置（`.len` 的 ZOOM 位置和标题）的 MTF vs Field，作者的 VOD 光谱 |
+| `assets/patent/<专利号>_p<k>.png` | 专利首页和附图页（图片占比大、文字少的页） |
+| `assets/facts.json` | 一次 `LIS` 解析出的数据卡：片组、胶合、保护玻璃、每片玻璃的 nd / νd（由 LIS 的折射率表算）、ED（νd≥75）、高折射率（nd≥1.9）、非球面面号、压铸料猜测；对焦组（按 ZOOM 里变化的间隔切分）和每个位置的移动量；每个位置的物距（物→S1、物→像面）、倍率、焦距、工作 F 数、半视角、入瞳；MTF 在 0 / 0.5 / 0.7 / 1.0 视场的 S / T |
+| `素材清单.md` | 上面的数据卡排成表；每支镜头有哪些图；能直接跑的出页命令（`layout_pages.py` 的 `--groups` / `--focus` 已算好，`datasheet_page.py`，每个位置的 `mtf_vs_field_page.py`）；「待补」：作者的抠图、发布日期 / 价格、官方 MTF、样张、实测 |
+
+写稿时数字先查 `素材清单.md`，图先找 `assets/`。这些数字都来自还原模型，正文里写「还原推定」。厂商规格、价格、发布日期不在这里，要问作者。
+
+**产品抠图**（`tools/cutout.py`，用开源的 [PhotoCraft](https://github.com/storytold/photocraft)，路径用环境变量 `KMCP_PHOTOCRAFT` 指定，默认 `E:\PhotoCraft\0.20.1\photocraft-cli.exe`）。镜头没有现成抠图时，`build` 会把 `白底图/src*/` 里按镜头名匹配到的原图抠成 `白底图/<镜头名>_<k>_photocraft.png`，旁边出一张贴在 #2C2C2C 上的 `_preview.jpg` 用来检查边缘：
+
+| 模式 | 什么时候用 | 做法 |
+|---|---|---|
+| `white` | 四角是白色的影棚白底图（自动识别） | 从四角用魔棒选背景，扩 2 px，只在选区里把白色转成透明（镜头上的白字和高光保留），去 1 px 色边 |
+| `ai` | 其它背景，先试这个 | `layer.removeBackground`（选择主体），先在四周加画布余量，避免主体碰边时边缘被切平 |
+| `object` | 背景杂乱（店里、展会的手机照），`ai` 把海报、盒子也留下了 | `product_photos` 里给这张图写 `rect`，或单跑时加 `--rect x,y,w,h`：在框内用对象选择；被主体包住的小洞（相机上的白字）用原图补回 |
+
+每种模式最后都会去掉孤立的淡噪点，再裁掉透明边。作者自己的抠图排在 PhotoCraft 抠图前面，下载的官网图排最后、只当占位。
+
+## 飞书同步：`feishu_pull` / `frame_status`
+
+协作的节奏是「agent 做页、写一段 → 作者在飞书里改」。同一段文字因此有三份：飞书、`文稿.md`、演讲者备注。以前靠 agent 记得手动同步，常常跟不上。2026-12-05 在《美科MIX三剑客》里核对：26 段里有 10 段 `文稿.md` 还是旧稿，备注只有 3 段和飞书一致（图13 备注 506 字，飞书里作者压到了 88 字）。现在规定**飞书是正文的唯一定稿**，另外两份都从它同步。
+
+**读飞书不滚动、不导出**：飞书新版文档（docx）的编辑器在内存里有整篇文档的块模型（`window.PageMain.blockManager.rootBlockModel`）。一段 js 一次读完：每段文字、每张图的文件名、标题。
+
+**流程**（任何 agent、任何浏览器工具都一样）：
+
+1. 调 `feishu_pull(script_path=文稿.md, document=文稿)`。服务在 `127.0.0.1` 的随机端口起一个接收端，返回一段带端口和随机 token 的 js。
+2. agent 用自己的浏览器工具，在作者的飞书标签页里执行这段 js：Claude 用 Claude in Chrome 的 `javascript_tool`，其它 agent 用 chrome-mcp-agent 一类。js 把文档 POST 回接收端（带 CORS 和 `Access-Control-Allow-Private-Network`），正文不经过 agent 的上下文，返回「OK：已收到…」。
+3. 再调一次 `feishu_pull`。它把飞书的块切成帧（一张或连续几张图 + 后面的段落，一级标题是章节），和 PPT 备注里的 `[图N]`、`文稿.md` 的图号做全局对齐：
+   - 按顺序对，用字符二元组的包含率纠正插入和删除的帧；
+   - 作者把段落删短，仍然认得出是同一段。
+4. 结果：
+   - 重写 `文稿.md`，旧版备份到 `feishu/history/`，原始 JSON 存为 `feishu/doc_latest.json`；
+   - 改写对应页的备注，写在原来放段落的那一页。第一行 `[图N…]` 和 `[动画]` 行保留，内容没变的页不动；
+   - 报告 `author_edits`（作者改了哪几帧，删「…」/ 增「…」/ 改「…」→「…」）、`new_in_feishu`（作者自己加的帧，`文稿.md` 里先记成 `[图?：…]`，定了图号后用 `assign` 指定）、`not_in_feishu`（不会从 `文稿.md` 里删掉）。
+
+`frame_status` 不用浏览器：对比 PPT、`文稿.md`、备注和上次拉取的飞书，只列有问题的帧，再给一行「图号:页号」对照，用来代替交接文档里手写的页码表。
+
+飞书里的图片名不当图号用。作者自己导出的图片名可能和图号对不上，比如《美科MIX三剑客》里 `fig06.png` 是图7。只有 keynote-mcp 上传时起的 `kmcp-fig-N.png` 会直接当图号。测试：`python test/test_feishu.py`。
 
 ## 动画：能做什么、不能做什么
 
@@ -471,7 +527,8 @@ keynote-mcp/
     ppt_template.py      生成 PowerPoint 版初始模板
     osa.py               调用 osascript；用户文字只通过参数传入，不拼进脚本
     config.py            允许目录、Windows 路径映射
-    script_md.py         解析 文稿.md 里的 [图N]
+    script_md.py         解析 文稿.md 里的 [图N]（[图?：…] 是还没定号的帧）
+    feishu.py            feishu_pull / frame_status：页面 js、127.0.0.1 接收端、按图N 对帧（两个后端共用）
     pptx_info.py         读 .pptx（备注、转场、动画、字体），修 python-pptx 的备注问题
     builds.py            把构件动画写进 .key（需要 .venv 里的 keynote-parser）
     zemax_mtf.py         识别 Zemax FFT MTF vs Field 图里的曲线（需要 .venv 里的 Pillow）
@@ -501,6 +558,8 @@ keynote-mcp/
                            xhs_pages.py          文稿 docx 排成小红书 3:4 长图，按 18 张一篇拆
                            zhihu_docx.py         文稿 docx 压成知乎导入用的小 docx
                            ppt_clip_cleaner.py   PowerPoint 复制后飞书能粘贴（启动 / 停止 .bat）
+                           prep_assets.py        开题备料：结构图、各对焦位置 MTF、专利页、数据卡 facts.json、素材清单.md
+                           cutout.py             PhotoCraft 产品抠图（白底魔棒 / AI 去背景 / 框选对象），出 #2C2C2C 预览
                            layout_pages.py       结构图三连页（结构 / 对焦箭头 / 材料），--ppm 改比例
                            datasheet_page.py     Surface Datasheet 页（面数据表 + 非球面表 + 小结构图）
                            mtf_vs_field_page.py  CODE V 出 MTF vs Field 图并做成页，--pre 先跑 CODE V 命令（如图题）
