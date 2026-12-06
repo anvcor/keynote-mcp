@@ -2014,14 +2014,16 @@ TOOLS = [
               "blank_before": {"type": "boolean"}, "blank_after": {"type": "boolean"}, "notes": {"type": "string"}},
              ["title"]), h_chapter_card),
     ("add_builds", "给对象加构件动画（Keynote 脚本接口本身做不到，这里直接写进文件）：line_draw = 线条描绘（曲线、坐标轴、光路），"
-                   "fade_move = 逐字淡入移动（图例文字、色块）。文稿会被保存、关闭、写入后重新打开，改前自动备份。"
+                   "fade_move = 逐字淡入移动（图例文字、色块；图片自动用对象版的淡入移动），"
+                   "wipe = 擦除，从左往右（CODE V 图拆出的曲线层，见 MTF页规范.md 和 tools/chart_layers.py）。"
+                   "文稿会被保存、关闭、写入后重新打开，改前自动备份。"
                    "start：click 点按 / with 与上一个同时 / after 在上一个之后；不填时每页第一个新动画点按、其余与上一个同时（你的习惯）。"
                    "item 用 get_slide 的对象编号；可以一次给多页。",
      _schema({"document": DOC,
               "builds": {"type": "array", "items": _schema({
                   "slide": SLIDE, "item": ITEM,
-                  "effect": {"type": "string", "enum": ["line_draw", "fade_move"]},
-                  "duration": {"type": "number", "description": "秒；默认 line_draw 2.0、fade_move 1.5（你常用 1.5–3）"},
+                  "effect": {"type": "string", "enum": ["line_draw", "fade_move", "wipe"]},
+                  "duration": {"type": "number", "description": "秒；默认 line_draw 2.0、fade_move 1.5、wipe 3.0（你常用 1.5–3）"},
                   "start": {"type": "string", "enum": ["click", "with", "after"]},
                   "delay": {"type": "number"}}, ["slide", "item"])}}, ["builds"]), h_add_builds),
     ("list_builds", "列出构件动画（脚本接口读不到，这里从文件里读）：每页哪些对象有什么动画、时长、出场方式。",

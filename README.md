@@ -234,7 +234,7 @@ claude mcp add keynote --scope user -e KEYNOTE_MCP_ROOTS=/Users/anvcor/KeynoteMC
 | `feishu_pull` | 把作者在飞书里改过的现稿同步回来（飞书为准）：按图N 对帧，重写 `文稿.md` 和备注，报告他改了哪几帧、怎么改的。见下文「飞书同步」 |
 | `frame_status` | 对账：每个图N 的页号，以及 `文稿.md`、备注、飞书三处是否一致（只读，不用浏览器） |
 | `set_transition` | 转场：神奇移动、溶解等 40 多种，时长、延迟、自动或点按 |
-| `add_builds` | 加构件动画：线条描绘、逐字淡入移动；出场方式可选点按、与上一个同时、在上一个之后 |
+| `add_builds` | 加构件动画：线条描绘、逐字淡入移动、擦除（从左往右，给曲线层）；出场方式可选点按、与上一个同时、在上一个之后 |
 | `list_builds` | 列出每页已有的构件动画 |
 | `trace_mtf` | 按 Zemax FFT MTF vs Field 导出图自动描曲线，写进图表页现成的曲线并换好底图 |
 | `product_card` | 产品介绍页：Photoshop 抠好的产品图 + 产品名 + 灰色标签（日期或价格），1–2 款 |
@@ -324,7 +324,8 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 
 - **能做**：所有转场，包括神奇移动和溶解；对象的位置、尺寸、旋转、透明度、文字、换图。你 95% 的转场是神奇移动，这部分都能用脚本完成。
 - **构件动画**：Keynote 的脚本接口里没有这一项，而你用得很多（74 份文稿里 4767 个）。`add_builds` 绕开了这个限制，直接把动画写进 .key 文件：
-  - 支持你最常用的两种：线条描绘（`line_draw`）和逐字淡入移动（`fade_move`），合计占你全部动画的 97%。
+  - 支持你最常用的两种：线条描绘（`line_draw`）和逐字淡入移动（`fade_move`），合计占你全部动画的 97%。图片上的淡入移动会自动用 Keynote 给图片用的那一种（`apple:fade and move`）。
+  - 还有擦除（`wipe`，从左往右，默认 3 秒），给 `tools/chart_layers.py` 拆出来的曲线层用：CODE V 的 MTF 图拆成底图 + 曲线原像素，翻页时只有坐标轴，点按后曲线从左往右擦出来。做法见 [MTF页规范.md](MTF页规范.md)「曲线擦除动画」。
   - 写法照搬你自己文稿里的数据结构。实测 Keynote 能打开、重新保存后动画还在；导出的测试视频里，线条确实是一点点画出来的，文字从左侧淡入滑进来。
   - 过程是保存、关闭、写入、重新打开文稿，改之前自动备份到工作目录的 `.cache/加动画前备份/`，保留最近 10 份。
   - 其它效果（飞入、溶解、退出动画等）还没做，需要时在 Keynote 的「动画」面板里手动加。复制带动画的页时动画会保留。
@@ -524,6 +525,8 @@ python3 /Users/anvcor/Downloads/keynote-mcp/test/e2e_test.py
 
 加上 `--movie` 参数会额外测试默认关闭的视频导出。
 
+不用 Keynote 的单元测试（两边都能跑）：`python3 test/test_feishu.py`、`python3 test/test_prep_assets.py`、`python3 test/test_chart_layers.py`（拆图在合成图上逐像素还原，`add_builds` 的擦除参数）。
+
 Windows 上：
 
 ```bash
@@ -584,6 +587,7 @@ keynote-mcp/
                            web_screenshot.py     无头 Chrome 按页面尺寸截网页（可先跑 JS，--scale 2 出 4K）
                            extract_svgs.py       把 pptx 里的 SVG 图片连同位置导出来，交给 Mac 重做
                            images_manifest.py    pptx 里每张图 → 原图文件（KMCP_FILE 标签 / 缩略图相关性）、位置、是否被压缩
+                           chart_layers.py       曲线图拆成底图 + 曲线原像素层（给擦除动画；两边都能用，见 MTF页规范.md）
   经验/                   每一期的协作经验
   方案.md                 方案和 Windows 评估
 ```

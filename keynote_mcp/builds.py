@@ -5,7 +5,9 @@ document's IWA archives with keynote-parser (installed into this project's .venv
 The objects mirror what the user's own decks contain (measured 2026-11-03):
 
     line_draw  -> "com.apple.iWork.Keynote.LineDrawForLine"  (curves, axes, rays)
-    fade_move  -> "apple:fade and move character"            (legend text and swatches)
+    fade_move  -> "apple:fade and move character"            (legend text and swatches;
+                  "apple:fade and move" on images, as Keynote writes it)
+    wipe       -> "apple:wipe", direction 11 = left to right  (a chart's curve layer, see MTF页规范.md)
 
 For each build we add a KN.BuildArchive and a KN.BuildChunkArchive to the slide's
 component, list them on the slide (builds / buildChunks) and in its header, and
@@ -24,9 +26,17 @@ import zipfile
 EFFECTS = {
     "line_draw": "com.apple.iWork.Keynote.LineDrawForLine",
     "fade_move": "apple:fade and move character",
+    "wipe": "apple:wipe",
 }
+# Keynote writes "fade and move" on an image as the object variant (no "character"); measured 2026-12-06
+FADE_MOVE_IMAGE = "apple:fade and move"
+# Wipe, left to right: the direction a PowerPoint "Wipe From Left" imports as, and what the 思锐 / 美科 MTF
+# curve layers use (chart split by tools/chart_layers.py, see MTF页规范.md)
+WIPE_LEFT_TO_RIGHT = 11
+DEFAULT_DURATION = {"line_draw": 2.0, "fade_move": 1.5, "wipe": 3.0}
 EFFECT_ALIASES = {"线条描绘": "line_draw", "line": "line_draw", "linedraw": "line_draw",
-                  "淡入移动": "fade_move", "逐字淡入移动": "fade_move", "fade": "fade_move", "text": "fade_move"}
+                  "淡入移动": "fade_move", "逐字淡入移动": "fade_move", "fade": "fade_move", "text": "fade_move",
+                  "擦除": "wipe"}
 # Keynote's "Start Build" as stored in KN.BuildChunkArchive (measured in the user's decks)
 START = {"click": (False, True), "with": (True, False), "after": (True, True)}
 START_ALIASES = {"on_click": "click", "点按": "click", "with_previous": "with", "同时": "with",
@@ -93,13 +103,14 @@ def normalize(spec):
     eff = str(spec.get("effect", "line_draw")).strip()
     eff = EFFECT_ALIASES.get(eff.lower(), EFFECT_ALIASES.get(eff, eff.lower()))
     if eff not in EFFECTS:
-        raise ValueError("不支持的动画：%s。可用：line_draw（线条描绘）、fade_move（逐字淡入移动）" % spec.get("effect"))
+        raise ValueError("不支持的动画：%s。可用：line_draw（线条描绘）、fade_move（逐字淡入移动）、"
+                         "wipe（擦除，从左往右）" % spec.get("effect"))
     start = spec.get("start")
     if start is not None:
         start = START_ALIASES.get(str(start), str(start))
         if start not in START:
             raise ValueError("start 只能是 click（点按）、with（与上一个同时）、after（在上一个之后）")
-    dur = float(spec.get("duration", 2.0 if eff == "line_draw" else 1.5))
+    dur = float(spec.get("duration", DEFAULT_DURATION[eff]))
     if not 0.1 <= dur <= 60:
         raise ValueError("duration 要在 0.1 到 60 秒之间")
     delay = float(spec.get("delay", 0))
@@ -172,6 +183,8 @@ def inject(path, specs, backup_dir=None, expected_items=None):
         aa = at.animationAttributes
         aa.animation_type = "In"
         aa.effect = EFFECTS[spec["effect"]]
+        if spec["effect"] == "fade_move" and dtype == "ImageArchive":
+            aa.effect = FADE_MOVE_IMAGE  # images take the object variant (what Keynote itself writes for them)
         aa.duration = spec["duration"]
         aa.delay = 0
         aa.random_number_seed = random.getrandbits(31)
@@ -179,6 +192,8 @@ def inject(path, specs, backup_dir=None, expected_items=None):
         if spec["effect"] == "line_draw":
             at.action_acceleration = _enum(at, "action_acceleration", "kEaseBoth")
             at.custom_include_endpoints = True
+        elif spec["effect"] == "wipe":
+            aa.direction = WIPE_LEFT_TO_RIGHT
         else:
             at.custom_textDelivery = _enum(at, "custom_textDelivery", "kTextDeliveryByObject")
             at.custom_deliveryOption = _enum(at, "custom_deliveryOption", "kDeliveryOptionBackward")

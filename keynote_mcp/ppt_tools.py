@@ -65,7 +65,7 @@ ANIM_WIPE, ANIM_FLY, ANIM_DISSOLVE, ANIM_FADE = 22, 2, 9, 10
 ANIM_LEFT = 4
 TRIGGERS = {"click": 1, "with": 2, "after": 3}
 TRIGGER_NAMES = {1: "click", 2: "with", 3: "after"}
-BUILD_DEFAULT_DURATION = {"line_draw": 2.0, "fade_move": 1.5}
+BUILD_DEFAULT_DURATION = {"line_draw": 2.0, "fade_move": 1.5, "wipe": 3.0}
 
 MSO_TRUE, MSO_FALSE = -1, 0
 PP_SAVE_PPTX = 24
@@ -1486,13 +1486,13 @@ def h_add_builds(ctx, a):
         sh = get_item(s, int(num(b["item"], "item", lo=1)))
         eff = b.get("effect", "line_draw")
         if eff not in BUILD_DEFAULT_DURATION:
-            raise ValueError("effect 只能是 line_draw 或 fade_move")
+            raise ValueError("effect 只能是 line_draw、fade_move 或 wipe")
         start = b.get("start")
         if start is None:
             start = "click" if n not in first_on_slide else "with"
         first_on_slide.add(n)
         seq = s.TimeLine.MainSequence
-        e = seq.AddEffect(sh, ANIM_WIPE if eff == "line_draw" else ANIM_FLY, 0, TRIGGERS[start])
+        e = seq.AddEffect(sh, ANIM_WIPE if eff in ("line_draw", "wipe") else ANIM_FLY, 0, TRIGGERS[start])
         try:
             e.EffectParameters.Direction = ANIM_LEFT
         except Exception:
@@ -1510,6 +1510,7 @@ def h_add_builds(ctx, a):
     return {"added": added,
             "note": "PowerPoint 里没有 Keynote 的线条描绘和逐字淡入移动：line_draw 写成「擦除（自左）」，"
                     "fade_move 写成「飞入（自左，按字）」，只作预览。到 Mac 上 import_pptx 之后，用 add_builds 重做成 Keynote 的动画；"
+                    "wipe（曲线层擦除）写成「擦除（自左）」，导入 Keynote 后就是从左往右的擦除，时长照搬，不用重做；"
                     "对象上记了 KMCP_BUILD 标签，list_builds 会按原意显示。"}
 
 
@@ -1984,13 +1985,14 @@ TOOLS = [
               "blank_before": {"type": "boolean"}, "blank_after": {"type": "boolean"}, "notes": {"type": "string"}},
              ["title"]), h_chapter_card),
     ("add_builds", "给对象加进入动画，记下 Keynote 构件动画的意图：line_draw（线条描绘：曲线、坐标轴、光路）在 PowerPoint 里写成「擦除（自左）」，"
-                   "fade_move（逐字淡入移动：图例文字、色块）写成「飞入（自左，按字）」。PowerPoint 里只作预览，到 Mac 上 import_pptx 后用 add_builds 重做。"
+                   "fade_move（逐字淡入移动：图例文字、色块）写成「飞入（自左，按字）」。这两种在 PowerPoint 里只作预览，到 Mac 上 import_pptx 后用 add_builds 重做。"
+                   "wipe（擦除，从左往右，给 tools/chart_layers.py 拆出的曲线层用，默认 3 秒）写成「擦除（自左）」，导入 Keynote 后直接就是对的效果。"
                    "start：click 点按 / with 与上一个同时 / after 在上一个之后；不填时每页第一个新动画点按、其余与上一个同时（你的习惯）。",
      _schema({"document": DOC,
               "builds": {"type": "array", "items": _schema({
                   "slide": SLIDE, "item": ITEM,
-                  "effect": {"type": "string", "enum": ["line_draw", "fade_move"]},
-                  "duration": {"type": "number", "description": "秒；默认 line_draw 2.0、fade_move 1.5（你常用 1.5–3）"},
+                  "effect": {"type": "string", "enum": ["line_draw", "fade_move", "wipe"]},
+                  "duration": {"type": "number", "description": "秒；默认 line_draw 2.0、fade_move 1.5、wipe 3.0（你常用 1.5–3）"},
                   "start": {"type": "string", "enum": ["click", "with", "after"]},
                   "delay": {"type": "number"}}, ["slide", "item"])}}, ["builds"]), h_add_builds),
     ("list_builds", "列出进入/退出动画：每页哪些对象有什么动画、时长、出场方式。Keynote 导出的「溶解」「飞入」和本工具写的「擦除」都按原意显示为 line_draw / fade_move。",
