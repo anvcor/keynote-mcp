@@ -149,6 +149,7 @@ description: 陪作者写镜头评测 / 光学设计 / 行业评论视频文稿�
 - **章节标题 = 一级标题 + 居中对齐**，不加背景色（他截图核对过的样式，见「一 MEIKE AF 58mm F1.2 MIX」「二 MEIKE AF 35mm F1.2 MIX」）。文字和 `文稿.md` 的节标题、PPT 章节卡一字不差，「三 MEIKE AF 25mm F1.2 MIX」这种「中文数字 + 空格 + 标题」。换章时三处一起做：飞书标题、`chapter_card`、`文稿.md` 的 `##`（`feishu_pull` 会按飞书的一级标题写回）。
 - 做法：在文末段落结尾回车得到空行，贴 `text/html` 的 `<h1>标题</h1>`（同时给 `text/plain`），它变成一级标题；光标还在标题里时按 ctrl+shift+e 居中。用块模型核对：最后一块 `type` 是 `heading1`、`align` 是 `center`。贴图、贴段落、换段的细节和坑见 keynote-mcp 仓库 README「飞书同步」一节和 `经验/思锐AF24.md` 第 3 节。
 - 他的光标（名字标签 `.sync-cursor-name`）在哪一段，就不要动那一段；只在文末追加，追加前确认最后一块还是上一帧的段落。
+- Windows 上贴之前先跑 keynote-mcp 的 `tools\cpu_yield.ps1 boost`，贴完跑 `restore`：机器被批处理占满时，Chrome 后台标签页是 Idle 优先级，飞书页面会卡到脚本超时。连续两次小脚本超时就刷新标签页，不要一直试（README「飞书同步」）。
 
 ## 配合 Keynote（keynote 工具可用时）
 

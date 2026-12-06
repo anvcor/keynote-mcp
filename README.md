@@ -317,6 +317,8 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 - **章节标题**：一级标题 + 居中对齐，不加背景色（作者截图核对过，《美科MIX三剑客》的「一 / 二 / 三 MEIKE AF … MIX」都是这样）。标题文字和 `文稿.md` 的 `##` 节标题、PPT 的 `chapter_card` 一字不差。做法：文末段落结尾回车得到空行 → 在 `document.activeElement` 上 dispatch 一个 paste，`clipboardData` 里放 `text/html` 的 `<h1>标题</h1>` 和 `text/plain` → 它变成一级标题 → 光标还在标题里时按 ctrl+shift+e 居中。用块模型核对：`rootBlockModel.children` 最后一块 `type === 'heading1'`、`snapshot.align === 'center'`。`<h1>` 里写的 `style="text-align:center"` 会被飞书丢掉，居中只能靠快捷键或工具栏。
 - **贴图 + 段落**：JS Range 把光标放到最后一段最后一个文字节点末尾（先确认光标后面没有字符，`focus({preventScroll: true})`，否则页面会跳到文首）→ paste 图片文件（隐藏 file input + `file_upload` 传进页面）→ 等几秒，光标会落在图后的新空块里 → paste `text/plain` 段落。
 - **作者也在改**：他的光标是段落里一个 `contenteditable=false` 的名字标签（`.sync-cursor-name`），读文字前去掉它；他在哪一段就不动那一段，只在文末追加，追加前确认最后一块仍是上一帧的段落。贴完页面显示「已经保存到云端」，再 `feishu_pull` 一次，新帧对上图号才算完。
+- **贴之前先 `tools/cpu_yield.ps1 boost`，贴完 `restore`**（Windows）。agent 的飞书标签页在一个不在前台的 Chrome 窗口里，Chrome 会把这种标签页的渲染进程设成 **Idle** 优先级。机器被别的批处理占满时（2026-12-06：ZoomCam 批处理 + 两个 CODE V 引擎 + OpticStudio，16 核 100%），飞书页面主线程一卡就是 1–8 秒，`javascript_tool` 连 `performance.now()` 都 45 秒超时，一帧贴了 21 分钟。实测：把批处理降到 BelowNormal 没用（仍高于 Idle）；把 Chrome 渲染进程提到 Normal，卡顿降到 0.2 秒以内，批处理不用减速。`boost` 把所有 Idle / BelowNormal 的 Chrome 渲染进程提到 Normal（后台空闲标签页几乎不占 CPU，一起提不用找是哪个进程），`restore` 逐个改回原值；忘了 `restore` 的话 15 分钟后自动恢复。`-Batch` 会同时把 zoomcam.js / codevm 降到 BelowNormal，一般用不上。不停、不杀任何进程。
+- **页面还是卡死时**：连续两次很小的 js 都超时，就直接刷新标签页（`navigate` 同一地址，内容早已存到云端），不要一直试。超时的调用其实执行了，重试前先用只读的小 js 确认状态，贴图前设一个 `window.__pastedN` 标志防止贴两次。刷新后：① 重新定义页面里的辅助函数；② 把 `.bear-web-x-container` 滚到底，文末的段落才有 DOM（飞书是懒渲染的）；③ 先在最后一行末尾真实点击一次（坐标用 js 取最后一行的 rect），编辑器才接受合成的 paste，不点的话第一次贴图毫无反应。
 
 ## 动画：能做什么、不能做什么
 
@@ -501,6 +503,7 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 | 提示「不在允许修改的目录里」 | 用 `open_presentation` 打开（会自动复制），或把目录加进 `KEYNOTE_MCP_ROOTS` |
 | 提示「没有这个版式」 | 不同主题的版式名不同，看 `get_deck` / `create_presentation` 返回的 `layouts` |
 | 想看出错时实际执行的 AppleScript | 配置里加 `KEYNOTE_MCP_DEBUG=1`，脚本会打印到 stderr |
+| 往飞书贴图时 `javascript_tool` 一再 45 秒超时（Windows） | 机器满负载时 Chrome 后台标签页是 Idle 优先级、被饿死：先 `tools/cpu_yield.ps1 boost`，贴完 `restore`；还卡就刷新标签页，见「飞书同步」 |
 
 ## 测试
 
@@ -572,6 +575,7 @@ keynote-mcp/
                            xhs_pages.py          文稿 docx 排成小红书 3:4 长图，按 18 张一篇拆
                            zhihu_docx.py         文稿 docx 压成知乎导入用的小 docx
                            ppt_clip_cleaner.py   PowerPoint 复制后飞书能粘贴（启动 / 停止 .bat）
+                           cpu_yield.ps1         贴飞书前把 Chrome 后台标签页从 Idle 提到 Normal（boost / restore / status）
                            prep_assets.py        开题备料：结构图、各对焦位置 MTF、专利页、数据卡 facts.json、素材清单.md
                            cutout.py             PhotoCraft 产品抠图（白底魔棒 / AI 去背景 / 框选对象），出 #2C2C2C 预览
                            layout_pages.py       结构图三连页（结构 / 对焦箭头 / 材料），--ppm 改比例，--rim codev_et|codev|flat 选镜片轮廓
