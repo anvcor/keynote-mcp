@@ -11,7 +11,7 @@
 | 0. 开题备料：结构图、各对焦距离 MTF、专利页、每支镜头的数据卡和出页命令 | Claude 跑 `tools/prep_assets.py`（Windows + CODE V） | 「开题备料」一节 |
 | 1. 开题、逐帧陪写 `文稿.md`；每帧前 `feishu_pull` 收回作者在飞书里的改动 | Claude 陪作者写 | [skills/lens-video-script](skills/lens-video-script/SKILL.md)、「飞书同步」一节 |
 | 2. 按 `[图N]` 做 Keynote 页和动画，段落写进演讲者备注 | Claude 调用本仓库的 Keynote MCP | `add_slide` `add_image` `add_text` `magic_move_step` `chapter_card` `set_notes`；[结构图规范.md](结构图规范.md)、[MTF页规范.md](MTF页规范.md) |
-| 　在 Windows 上时：先做 PowerPoint 草稿，再到 Mac 上 `import_pptx` 重做 | 同上 | 「Windows」一节、[经验/35之月.md](经验/35之月.md)、[经验/星曜35APO.md](经验/星曜35APO.md)、[经验/思锐AF24.md](经验/思锐AF24.md) |
+| 　在 Windows 上时：先做 PowerPoint 草稿，再到 Mac 上 `import_pptx` 重做 | 同上 | 「Windows」一节、[经验/35之月.md](经验/35之月.md)、[经验/星曜35APO.md](经验/星曜35APO.md)、[经验/思锐AF24.md](经验/思锐AF24.md)、[经验/美科MIX三剑客.md](经验/美科MIX三剑客.md) |
 | 3. 检查效果 | Claude 先自查，再由作者审核 | `view_slide`（把页面渲染成图片给 Claude 看） |
 | 4. 导出动画视频 | **作者在 Keynote 里手动导出** | 「视频导出」一节 |
 | 5. 配音 | Claude 在作者的 Chrome 里操作火山引擎 TTS，按段落小块合成、测速、拼接 | [配音.md](配音.md)、`tools/tts_*.py`、`tools/tts_batch.js` |
@@ -348,7 +348,7 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 **路线一：Windows 上用 PowerPoint 创作，Mac 上重制 .key**（推荐，不需要 SSH，详见 [方案.md 第 4.1 节](方案.md)）
 
 1. 在 Windows 上运行同一个 `server.py`：它检测到 Windows，就改用 PowerPoint 后端（`keynote_mcp/ppt_tools.py`，通过 COM 控制本机的 PowerPoint）。Claude 照常调用 `create_presentation`、`add_slide`、`magic_move_step`、`chapter_card`、`set_notes` 这些工具，做出 .pptx。
-2. 交给 Mac 前打包：项目文件夹里写一份交接说明（页面清单、素材、待确认事项，范例见 [经验/35之月.md](经验/35之月.md) 第 6 节），用 `python tools/extract_svgs.py xxx.pptx SVG素材` 把 PPT 里的 SVG 结构图连同位置导出来（Keynote 导入 pptx 不保留 SVG）。把整个项目文件夹放进 Mac 的 `~/KeynoteMCP/`。
+2. 交给 Mac 前打包：项目文件夹里写一份交接说明（页面清单、素材、待确认事项，范例见 [经验/35之月.md](经验/35之月.md) 第 6 节），用 `python tools/extract_svgs.py xxx.pptx svg` 把 PPT 里的 SVG 结构图连同位置导出来（Keynote 导入 pptx 不保留 SVG），再用 `python tools/images_manifest.py xxx.pptx . images_manifest.csv "<frame_status 的图号:页号>" --last <最后一页正片>` 列出每张图的原图文件和被 PowerPoint 压缩过的图。把整个项目文件夹放进 Mac 的 `~/KeynoteMCP/`。
 3. 对 Claude 说「用 import_pptx 导入 xxx.pptx」。工具会转成 .key，平滑自动变成神奇移动，再按 `[动画]` 说明和 PPT 里记下的进入动画逐页重做、同步备注；SVG 渲染成 PNG 放回原位，压缩过的图片换回原图。
 4. 人工精修后手动导出视频。
 
@@ -583,6 +583,7 @@ keynote-mcp/
                            mtf_vs_field_page.py  CODE V 出 MTF vs Field 图并做成页，--pre 先跑 CODE V 命令（如图题）
                            web_screenshot.py     无头 Chrome 按页面尺寸截网页（可先跑 JS，--scale 2 出 4K）
                            extract_svgs.py       把 pptx 里的 SVG 图片连同位置导出来，交给 Mac 重做
+                           images_manifest.py    pptx 里每张图 → 原图文件（KMCP_FILE 标签 / 缩略图相关性）、位置、是否被压缩
   经验/                   每一期的协作经验
   方案.md                 方案和 Windows 评估
 ```
