@@ -5,7 +5,8 @@
          [--notes 3] [--chapters 镜头外观,光学设计,实拍样张,结尾] [--number] [--font NotoSansSC-VF.ttf]
 
 版式照作者的《MTF，自己算？｜Lens Bench网页镜头仿真》：
-- 每张 1440×1920（3:4）。小红书按 3:4 显示：3:5 的图在发布页预览左右出白边，在网页 / App 里被裁掉上下（11-18 实测）。
+- 每张 1440×1920（3:4）。12-06 实测：网页端新发的 3:5、2:3 帖子在 App 里都被放进 3:4 的框、左右留黑
+  （公开、长正文、带话题都一样），只有 09-25 的 Lens Bench（3:5）还能铺满。--ratio 宽:高 可出别的比例，宽固定 1440。
 - 深色底 #111111，左右 / 上边距 96（1080 宽设计稿里是 72），配图通栏不跨页；正文 #CCCCCC 约 58 px，行距 98，
   两端对齐（英文多的行改左对齐，不拉大空），标点避头；段落连续往下排，句子可以跨页断开。
 - 章节标题（docx 的标题样式或 --chapters 列出的行）另起一页；--number 给前几章加「一 二 三」。
@@ -28,13 +29,15 @@ ap.add_argument("--number", action="store_true", help="章节名前加 一 二 �
 ap.add_argument("--font", default=r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
                 help="字体文件；.ttc 用「路径:序号」选字重，如 Hiragino Sans GB.ttc:0")
 ap.add_argument("--font-bold", help="封面大标题的字体（不给就用 --font 的 Bold 可变轴）")
+ap.add_argument("--ratio", default="3:4", help="宽:高，默认 3:4；如 2:3 / 3:5，宽固定 1440")
 a = ap.parse_args()
 MAC_FONT = "/System/Library/Fonts/Hiragino Sans GB.ttc"
 if not os.path.exists(a.font.rsplit(":", 1)[0] if re.search(r"\.tt[cf]:\d+$", a.font) else a.font) and os.path.exists(MAC_FONT):
     a.font, a.font_bold = MAC_FONT + ":0", a.font_bold or MAC_FONT + ":2"   # Mac 没有 Noto Sans SC：冬青黑体 W3 / W6
 
 K = 4 / 3
-W, H = round(1080 * K), round(1440 * K)
+RW, RH = (float(x) for x in a.ratio.split(":"))
+W, H = round(1080 * K), round(1080 * RH / RW * K)
 BG, FG, HEAD_FG = (17, 17, 17), (204, 204, 204), (235, 235, 235)
 M = round(72 * K)
 BOTTOM = H - round(68 * K)
@@ -207,9 +210,10 @@ def render_page(page):
 def render_cover(lines):
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
-    d.rectangle((M, round(100 * K), W - M, round(104 * K)), fill=(84, 84, 84))
+    off = (H - round(1440 * K)) // 2   # 比 3:4 高时整块下移居中（3:5 = 180，1080 宽设计稿），同 Lens Bench 那篇的封面
+    d.rectangle((M, off + round(100 * K), W - M, off + round(104 * K)), fill=(84, 84, 84))
     ft = font(round(124 * K), "Bold")
-    y = round(160 * K)
+    y = off + round(160 * K)
     for t in lines:
         tw = d.textlength(t, font=ft)
         base = y + round(118 * K)
