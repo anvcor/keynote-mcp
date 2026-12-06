@@ -5,7 +5,7 @@
 
 - 标题行（--headings 列出的，或 Word 标题样式）不念，作为分章点；第一段之前的标题（文稿名）跳过。
 - 每个正文段落记下它前面最近一张插图的序号（图号，从 1 数）。
-- 段落超过 --max 字时在句末（。！？）切开。火山引擎一次合成的文字越长，后面越念越快，
+- 段落超过 --max 字时在句末（。！？）切开，单句还超过就在分号（；）处切。火山引擎一次合成的文字越长，后面越念越快，
   300 字就能听出来；一块只放一段、不超过 160 字，语速才前后一致。
 - 输出: 配音/文本/<章号>_<章名>.txt（每行一段，tts_srt.py 要用）和 配音/chunks.json。
 """
@@ -72,6 +72,8 @@ for si, (name, paras) in enumerate(chapters, 1):
         f.write("\n".join(t for t, _ in paras) + "\n")
     for pi, (para, fg) in enumerate(paras, 1):
         sents = re.findall(r"[^。！？]*[。！？]|[^。！？]+$", para)
+        # 一句本身就超过 --max 时，再在分号处切（美科MIX三剑客 的公差段一句 189 字）
+        sents = [p for s in sents for p in (re.findall(r"[^；]*；|[^；]+$", s) if len(s) > a.max else [s])]
         cur, parts = "", []
         for s in sents:
             if cur and len(cur) + len(s) > a.max:
