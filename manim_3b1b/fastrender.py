@@ -35,6 +35,10 @@ import sys
 
 import numpy as np
 
+import time as _time
+
+_T_MODULE = _time.time()  # 进程启动后第一行 import 的时刻（prender 用来算各进程的启动开销）
+_T_SLOT = (None, None)  # 排队拿渲染名额的起止时刻
 _DONE = False
 _INFO: dict = {}
 _RESET_STATS = {"fill": 0, "copy": 0}
@@ -385,6 +389,8 @@ def _concat_demuxer(input_files, output_file, list_path=None) -> None:
 
 # ----------------------------------------------------------------------------- 编码器选择
 def _nvenc_ok(codec: str) -> bool:
+    if os.environ.get("FAST_CODEC_OK") == codec:
+        return True  # prender 的父进程已经试过，分进程不再各开一次显卡编码器（每次约 0.3–1 s）
     import av
 
     try:
@@ -570,6 +576,7 @@ def enable() -> dict:
                     self.update_frame(scene, moving_mobjects)
                     d = _t.perf_counter() - t
                     best = d if best is None else min(best, d)
+                    self._fr_probe_draw_total = getattr(self, "_fr_probe_draw_total", 0.0) + d
                 self._fr_probe_draw = best
             return
         self.update_frame(scene, moving_mobjects)
@@ -604,6 +611,45 @@ def enable() -> dict:
         self.time = t
 
     CairoRenderer.play = rplay
+
+    # ---- 3b. 时间线（prender 用）：启动、导入场景、重走跳过的动画、渲染、收尾各花多久 -------------------------
+    tl_out = os.environ.get("FAST_TIMELINE_OUT")
+    if tl_out:
+        import atexit
+        import json
+
+        from manim.scene.scene import Scene as _Scene
+
+        tl = {"module": _T_MODULE, "slot": list(_T_SLOT), "enabled": _time.time(), "construct": None, "first_render": None,
+              "render_end": None, "plays_skipped": 0, "plays_rendered": 0}
+        orig_scene_render = _Scene.render
+
+        def scene_render(self, *a, **k):
+            tl["construct"] = _time.time()
+            return orig_scene_render(self, *a, **k)
+
+        _Scene.render = scene_render
+        inner_play = CairoRenderer.play
+
+        def tl_play(self, scene, *args, **kwargs):
+            t0 = _time.time()
+            inner_play(self, scene, *args, **kwargs)
+            if self.skip_animations:
+                tl["plays_skipped"] += 1
+            else:
+                tl["plays_rendered"] += 1
+                if tl["first_render"] is None:
+                    tl["first_render"] = t0
+                tl["render_end"] = _time.time()
+
+        CairoRenderer.play = tl_play
+
+        def tl_dump():
+            tl["exit"] = _time.time()
+            with open(tl_out, "w", encoding="utf8") as f:
+                json.dump(tl, f)
+
+        atexit.register(tl_dump)
 
     orig_ssfd = CairoRenderer.save_static_frame_data
 
@@ -867,6 +913,92 @@ def enable() -> dict:
 
     VMobject.get_curve_functions_with_lengths = get_curve_functions_with_lengths
 
+    # ---- 6c. 复制对象：公式 / 文字的每一笔都挂着解析 SVG 时的 svgelements Path（几百上千个点和曲线段），
+    # 只在创建时 handle_commands 用一次，之后没人读也没人改；原版每次 copy() 都把它逐个深拷贝：一个小公式
+    # 5 ms、一行文字 17 ms，第三章 EquationsToMin 的 construct 里 deepcopy 占 5 s（变换动画开始时复制起止对象）。
+    # 改成复制时共用同一个 Path；ManimColor 直接拷内部数组，不走通用的 __reduce_ex__ 反射。
+    import copy as _copy
+
+    try:
+        import svgelements as _se
+
+        _copy._deepcopy_dispatch[_se.Path] = _copy._deepcopy_atomic
+    except Exception:  # noqa: BLE001
+        pass
+
+    from manim.utils.color import ManimColor
+
+    if "__deepcopy__" not in ManimColor.__dict__ and not hasattr(ManimColor, "__slots__"):
+
+        def _mc_deepcopy(self, memo):
+            new = self.__class__.__new__(self.__class__)
+            memo[id(self)] = new
+            for k, v in self.__dict__.items():
+                new.__dict__[k] = v.copy() if isinstance(v, np.ndarray) else _copy.deepcopy(v, memo)
+            return new
+
+        ManimColor.__deepcopy__ = _mc_deepcopy
+
+    # ---- 6d. SVG 解析结果的跨进程磁盘缓存（公式、文字） --------------------------------------------------
+    # manim 自带的 SVG 缓存只在一个进程里有效（键是 Python hash()，每个进程不一样），每个渲染进程、并行的
+    # 每个分进程都要把用到的公式重新解析一遍（一个 30–400 ms）。这里把解析结果按 SVG 的路径、修改时间、大小
+    # 和 manim 的配置算 SHA-1 存盘；命中时塞进 manim 自己的内存缓存，走它原有的“缓存命中”分支。
+    if os.environ.get("FAST_SVG_CACHE", "1") != "0":
+        import hashlib
+        import pickle
+        from pathlib import Path as _Path
+
+        from manim.mobject.svg import svg_mobject as _svgm
+        from manim.utils.iterables import hash_obj as _hash_obj
+
+        svg_dir = _Path(
+            os.environ.get("FAST_SVG_CACHE_DIR")
+            or ("E:\\claude_cache\\manim_svgcache" if os.path.isdir("E:\\claude_cache") else os.path.join(
+                __import__("tempfile").gettempdir(), "manim_svgcache"))
+        )
+        orig_init_svg = _svgm.SVGMobject.init_svg_mobject
+
+        def init_svg_mobject(self, use_svg_cache):
+            if not use_svg_cache:
+                return orig_init_svg(self, use_svg_cache)
+            try:
+                hv = _hash_obj(self.hash_seed)
+                if hv in _svgm.SVG_HASH_TO_MOB_MAP:
+                    return orig_init_svg(self, use_svg_cache)
+                fp = self.get_file_path()
+                st = os.stat(fp)
+                key = hashlib.sha1(
+                    repr((manim.__version__, "svgcache-1", self.hash_seed, str(fp), st.st_mtime_ns, st.st_size)).encode()
+                ).hexdigest()
+            except Exception:  # noqa: BLE001
+                return orig_init_svg(self, use_svg_cache)
+            f = svg_dir / f"{key}.pkl"
+            if f.exists():
+                try:
+                    with open(f, "rb") as fh:
+                        _svgm.SVG_HASH_TO_MOB_MAP[hv] = pickle.load(fh)
+                    return orig_init_svg(self, use_svg_cache)  # 走原版的缓存命中分支
+                except Exception:  # noqa: BLE001
+                    _svgm.SVG_HASH_TO_MOB_MAP.pop(hv, None)
+            r = orig_init_svg(self, use_svg_cache)  # 原版：解析并存进内存缓存
+            stored = _svgm.SVG_HASH_TO_MOB_MAP.get(hv)
+            if stored is not None:
+                try:
+                    c = stored.copy()
+                    for sm in c.get_family():
+                        if hasattr(sm, "path_obj"):
+                            sm.path_obj = None  # 只在创建时用过；去掉后文件小一半
+                    svg_dir.mkdir(parents=True, exist_ok=True)
+                    tmp = svg_dir / f".{key}.{os.getpid()}.tmp"
+                    with open(tmp, "wb") as fh:
+                        pickle.dump(c, fh, protocol=pickle.HIGHEST_PROTOCOL)
+                    os.replace(tmp, f)
+                except Exception:  # noqa: BLE001
+                    pass
+            return r
+
+        _svgm.SVGMobject.init_svg_mobject = init_svg_mobject
+
     # ---- 7. 分段视频：跳过没有画面的段（-n 只渲染一部分动画时，范围外的段是空的，原版会在合并空段时报错） ----
     def combine_to_section_videos(self):
         import json
@@ -919,11 +1051,24 @@ def enable() -> dict:
 
         Scene.update_to_time = update_to_time
 
+        orig_scene_render2 = Scene.render
+
+        def probe_scene_render(self, *a, **k):
+            record["_last"] = _time.perf_counter()  # construct 开始
+            return orig_scene_render2(self, *a, **k)
+
+        Scene.render = probe_scene_render
+
         def play(self, scene, *args, **kwargs):
             idx = self.num_plays
             self._fr_probe_draw = None
+            self._fr_probe_draw_total = 0.0
             self._fr_probe_interp = 0.0
+            t_start = _time.perf_counter()
+            gap = t_start - record.get("_last", t_start)  # 上一个动画结束到这个动画开始：construct 里建对象等
             orig_play(self, scene, *args, **kwargs)
+            t_end = _time.perf_counter()
+            record["_last"] = t_end
             secs = self.file_writer.sections
             record["plays"].append(
                 {
@@ -934,10 +1079,13 @@ def enable() -> dict:
                     "frozen": bool(scene.is_current_animation_frozen_frame()),
                     "draw": self._fr_probe_draw,  # 画一帧的秒数（静止帧为 None）
                     "interp": self._fr_probe_interp,  # 走一步动画插值的秒数
+                    "gap": gap,  # 这个动画之前 construct 里的代码（建对象、排公式）用的秒数
+                    "skip": max(0.0, (t_end - t_start) - self._fr_probe_draw_total),  # 跳过这个动画的秒数
                 }
             )
 
         def dump():
+            record.pop("_last", None)
             record.update(fps=float(config.frame_rate), width=config.pixel_width, height=config.pixel_height)
             with open(probe_out, "w", encoding="utf8") as f:
                 json.dump(record, f)
@@ -969,7 +1117,10 @@ def main(argv=None) -> int:
         # 全机渲染名额：所有会话的渲染进程加起来不超过物理核数，多出来的排队（见 slots.py）
         import slots
 
+        global _T_SLOT
+        t_s = _time.time()
         slots.acquire(" ".join(a for a in argv if not a.startswith("C:"))[:200])
+        _T_SLOT = (t_s, _time.time())
     info = enable()
     if info.get("enabled"):
         print(f"fastrender: {info['codec']} {info['options']}", file=sys.stderr)

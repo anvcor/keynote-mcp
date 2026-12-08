@@ -105,37 +105,65 @@ def _cost(p, fps):
     return frames * (draw_ms + interp_ms + 6.0) + 50.0
 
 
-def _partition(plays, fps, n, by_section):
-    """返回 [(起, 止)]（play 编号，含两端），各份估算成本尽量相等，只在允许的边界切。"""
-    w = [_cost(p, fps) for p in plays]
-    allowed = [0]
-    for k in range(1, len(plays)):
-        if not by_section or plays[k]["section"] != plays[k - 1]["section"]:
-            allowed.append(k)
-    # 不可再分的块（两个允许切点之间的 play）
-    blocks = [(a, b, sum(w[a:b])) for a, b in zip(allowed, allowed[1:] + [len(plays)])]
+STARTUP_MS = 3000.0  # 每个分进程启动 manim、加速层、导入场景的固定开销（实测 2–4 s）
+# 并行时重走（Python 建对象、跳过动画）被拖慢得比渲染（搬 4K 帧、画图）少：12-08 实测 8–12 进程时重走约慢
+# 2.2 倍、渲染约慢 3.3 倍，所以估算里重走打七折，靠后的进程才不会分得太轻
+REPLAY_WEIGHT = 0.7
+
+
+def _partition(plays, fps, n, by_section=False):
+    """返回 ([(起, 止)], [估计毫秒])。每个分进程的成本 = 启动 + 重走它前面所有动画（探测时量的 construct
+    建对象时间 + 跳过动画的时间）+ 渲染自己这一段；二分找“最慢的那个进程”的最小值。越靠后的进程要重走的
+    越多，所以分到的画面越少；进程多到不划算时会少用几个（重走的代价比省下的渲染还大）。"""
+    m = len(plays)
+    gap = [1000.0 * float(p.get("gap") or 0.0) for p in plays]
+    skip = [1000.0 * float(p.get("skip") or 0.0) for p in plays]
+    work = [_cost(p, fps) + gap[i] for i, p in enumerate(plays)]
+    replay = [0.0] * (m + 1)  # replay[a] = 从头重走到第 a 个动画之前的成本
+    for i in range(m):
+        replay[i + 1] = replay[i] + REPLAY_WEIGHT * (gap[i] + skip[i])
 
     def pack(cap):
-        cuts, acc = [0], 0.0
-        for a, b, bw in blocks:
-            if acc > 0 and acc + bw > cap:
-                cuts.append(a)
-                acc = 0.0
-            acc += bw
+        cuts, acc = [0], STARTUP_MS
+        for i in range(m):
+            if acc + work[i] > cap and i > cuts[-1]:
+                cuts.append(i)
+                acc = STARTUP_MS + replay[i]
+            acc += work[i]
+            if acc > cap:
+                return None  # 单个动画加上它前面的重走就超了
         return cuts
 
-    # 二分找“最大一份的帧数”的最小值，使份数不超过 n
-    lo, hi = max(bw for _, _, bw in blocks), sum(w)
-    for _ in range(50):
+    lo, hi = 0.0, STARTUP_MS + replay[m] + sum(work)
+    for _ in range(60):
         mid = (lo + hi) / 2
-        if len(pack(mid)) <= n:
+        c = pack(mid)
+        if c is not None and len(c) <= n:
             hi = mid
         else:
             lo = mid
-    cuts = pack(hi) + [len(plays)]
-    parts = [(plays[a]["i"], plays[b - 1]["i"]) for a, b in zip(cuts, cuts[1:]) if b > a]
-    loads = [sum(w[a:b]) for a, b in zip(cuts, cuts[1:]) if b > a]
+    cuts = pack(hi) + [m]
+    parts, loads = [], []
+    for a, b in zip(cuts, cuts[1:]):
+        if b > a:
+            parts.append((plays[a]["i"], plays[b - 1]["i"]))
+            loads.append(STARTUP_MS + replay[a] + sum(work[a:b]))
     return parts, loads
+
+
+def _print_timeline(work, launched, parts):
+    print("prender: 进程  范围       启动  名额  导入manim  导入场景  重走跳过  渲染  收尾  合计（秒）", flush=True)
+    for k, (a, b) in enumerate(parts):
+        f = work / f"w{k}.tl.json"
+        if not f.exists():
+            continue
+        t = json.loads(f.read_text(encoding="utf8"))
+        s0, s1 = t["slot"] if t.get("slot") and t["slot"][0] else (t["module"], t["module"])
+        fr = t["first_render"] or t["exit"]
+        re = t["render_end"] or fr
+        row = [t["module"] - launched[k], s1 - s0, t["enabled"] - s1, (t["construct"] or t["enabled"]) - t["enabled"],
+               fr - (t["construct"] or t["enabled"]), re - fr, t["exit"] - re, t["exit"] - launched[k]]
+        print(f"prender: w{k:<3} [{a}-{b}]".ljust(22) + "  ".join(f"{v:7.1f}" for v in row), flush=True)
 
 
 def _copy_tex(src: Path, dst: Path, atomic: bool = False) -> int:
@@ -182,16 +210,17 @@ def main(argv):
     import argparse
 
     ap = argparse.ArgumentParser(prog="fastrender.py parallel", add_help=True)
-    ap.add_argument("-j", "--jobs", type=int, default=0, help="进程数，默认 = 物理核数 / 2（至少 2）")
+    ap.add_argument("-j", "--jobs", type=int, default=0, help="进程数，默认 = 物理核数（逻辑核数 / 2）")
     ap.add_argument("--keep", action="store_true", help="保留临时目录")
     ap.add_argument("--threads", type=int, default=0, help="每个进程的 numba 线程数，默认 2 × 逻辑核数 / 进程数")
     ap.add_argument("--check", action="store_true", help="另外整段渲染一遍，逐帧比对（慢，验证用）")
+    ap.add_argument("--timeline", action="store_true", help="打印每个进程的时间构成（启动 / 导入 / 重走 / 渲染 / 收尾）")
     known, rest = ap.parse_known_args(argv)
     opts, scene_file, scene, taken = _split_args(rest)
 
     py = sys.executable
     ncpu = os.cpu_count() or 8
-    jobs = known.jobs or max(2, ncpu // 4)
+    jobs = known.jobs or max(2, ncpu // 2)  # 默认 = 物理核数（8 核 16 线程的笔记本上 8 进程最快，12 不更快）
     user_cfg = taken.get("config")
     out_name = taken.get("output")
     if "range" in taken:
@@ -239,7 +268,15 @@ def main(argv):
     probe = json.loads(probe_json.read_text(encoding="utf8"))
     plays = probe["plays"]
     # 不再只在镜号边界切（-s 探测时 manim 根本不记分段）：镜头被切开时，合并阶段把同一镜头的几截拼回去
+    import slots
+
+    n_slots = slots.n_slots()
+    if 0 < n_slots < jobs:
+        print(f"prender: 全机渲染名额只有 {n_slots} 个（FAST_SLOTS），按 {n_slots} 份切；多开的进程只会排队", flush=True)
+        jobs = n_slots
     parts, loads = _partition(plays, probe["fps"], jobs, False)
+    if len(parts) < jobs:
+        print(f"prender: 只切成 {len(parts)} 份：再多的进程，重走前面动画的代价比省下的渲染还大", flush=True)
     print(f"prender: 探测 {time.time() - t0:.1f} s，{len(plays)} 个动画，"
           f"{sum(p['dur'] for p in plays):.1f} s 画面，切成 {len(parts)} 份："
           + "  ".join(f"[{a}-{b}] ~{l / 1000:.0f}s" for (a, b), l in zip(parts, loads)), flush=True)
@@ -252,10 +289,15 @@ def main(argv):
     # ---- 2. 并行渲染 ----
     threads = str(known.threads or max(2, (2 * ncpu) // len(parts)))
     # 进程多时每个进程只同时编一个动画（NVENC 路数 = 进程数 × 同时编码数，显存只有 6 GB）
-    wenv = dict(os.environ, FAST_CODEC=codec_env, NUMBA_NUM_THREADS=threads, FAST_X264_THREADS=threads,
-                FAST_INFLIGHT="2" if len(parts) <= 6 else "1")
+    # 分进程里的线程池空闲时不忙等（OpenMP 默认会空转一阵），numpy 的 BLAS 用单线程：几个进程一起跑时
+    # 少抢一点 CPU（12-08 实测 8 进程 46.1 → 44.5 s）
+    wenv = dict(os.environ, FAST_CODEC=codec_env, FAST_CODEC_OK=codec, NUMBA_NUM_THREADS=threads,
+                FAST_X264_THREADS=threads, FAST_INFLIGHT="2" if len(parts) <= 6 else "1")
+    wenv.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    wenv.setdefault("OPENBLAS_NUM_THREADS", "1")
     wenv.pop("FAST_PROBE_OUT", None)
     procs = []
+    launched = []
     t1 = time.time()
     for k, (a, b) in enumerate(parts):
         wdir = work / f"w{k}"
@@ -268,7 +310,9 @@ def main(argv):
         if out_name:
             cmd[cmd.index("--media_dir"):cmd.index("--media_dir")] = ["-o", out_name]
         log = open(work / f"w{k}.log", "w", encoding="utf8")
-        procs.append((subprocess.Popen(cmd, env=wenv, stdout=log, stderr=subprocess.STDOUT), log, wdir))
+        e = dict(wenv, FAST_TIMELINE_OUT=str(work / f"w{k}.tl.json"))
+        launched.append(time.time())
+        procs.append((subprocess.Popen(cmd, env=e, stdout=log, stderr=subprocess.STDOUT), log, wdir))
     failed, done = [], {}
     while len(done) < len(procs):
         for k, (p, log, _) in enumerate(procs):
@@ -282,6 +326,8 @@ def main(argv):
         sys.exit(f"prender: 进程 {failed} 失败，见 {work}\\w<k>.log")
     print(f"prender: 渲染 {time.time() - t1:.1f} s（各进程 " + " ".join(f"{done[k]:.0f}" for k in range(len(procs)))
           + " s）", flush=True)
+    if known.timeline:
+        _print_timeline(work, launched, parts)
 
     # ---- 3. 拼接 ----
     pieces = [_find_video(wdir, scene, out_name) for _, _, wdir in procs]

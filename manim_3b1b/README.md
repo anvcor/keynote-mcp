@@ -59,7 +59,7 @@ python shots.py sheet media/videos/shots_demo/480p15/sections check.jpg         
 
 ```
 python fastrender.py render  -qk scenes.py MyScene               单进程加速，参数和 manim 完全一样
-python fastrender.py parallel -j 4 -qk scenes.py MyScene         拆给 4 个进程同时画，再无损拼接（建议 4–8）
+python fastrender.py parallel -qk scenes.py MyScene              拆给几个进程同时画，再无损拼接（默认 = 物理核数 8；--timeline 打印各进程时间构成）
 python fastrender.py parallel -j 4 --check -qk ... MyScene       另外整段渲染一遍，成片和每个分段视频逐字节比对（验证用）
 python fastrender.py slots                                       看全机渲染名额被谁占着
 ```
@@ -82,6 +82,8 @@ python fastrender.py slots                                       看全机渲染
 | 全透明填充 / 描边 | 照样交给 Cairo | 不画（线型状态照设） | 逐像素相同 |
 | 图片（ImageMobject） | 每张图每帧：整张原图转 PIL、预乘 alpha、单线程透视变换（4K 大图每次 200–600 ms）、新建整幅透明图再整幅 alpha 合成 | 双三次 / 双线性：numba 照 Pillow 源码重写预乘、透视变换、去预乘、alpha 合成，按行多线程，只算画面里看得见的那块，直接合成进画布（3600×2000 一张 600 → 82 ms）；最近邻仍用 Pillow，只在图片矩形里合成 | 逐像素相同：公式穷举 / 400 组变换 / 350 个随机 ImageMobject 对照原版函数 |
 | 照片插值（ImageMobject 做 Transform：缩放、移动、淡入淡出） | 每帧对整张照片算 `((1-α)·a + α·b).astype(uint8)`，起止相同也照算（3000×2000 每帧 199 ms，临时分配几个 190 MB 浮点数组） | numba 同样的浮点运算和截断，按块并行（7.5 ms） | 逐位相同：65536 种数值组合 × 203 个 α 穷举 + 随机数组；α 不在 [0, 1] 用原版 |
+| 复制对象（变换动画开始时复制起止对象） | 公式 / 文字的每一笔都挂着解析 SVG 留下的 svgelements Path，每次 copy() 逐个深拷贝（一个小公式 4.6 ms、一行文字 17.6 ms） | 复制时共用这个只在创建时用过的 Path；ManimColor 直接拷数组（0.6 / 1.2 ms） | 复制出的点、颜色相同且各自独立；逐像素验证 |
+| 公式 / 文字的 SVG 解析 | manim 的 SVG 缓存只在一个进程里有效（键是 Python hash()），每个进程、每个分进程都重新解析 | 解析结果按 SVG 路径 + 修改时间 + 大小 + 配置算 SHA-1 存盘（`E:\claude_cache\manim_svgcache`，`FAST_SVG_CACHE=0` 关闭），命中时走 manim 原有的缓存命中分支 | 冷 / 热缓存各一遍，三个场景逐像素相同 |
 | 曲线长度 | `point_from_proportion` 每调用一次重算整条曲线所有段的长度 | 点没变时复用原函数上次的结果 | 数值相同。第三章 EquationsToMin 的 `ch1_common.check_curves` 取 7522 个点，construct 从 108 s 降到 7 s |
 | 跳过的动画 | `-n`、`SHOTS`、`-s` 时仍把终帧画一遍再丢掉 | 不画 | 不进视频 |
 | 跳过时的场景时钟 | 渲染时 `renderer.time` 每帧加 1/fps（凑成整帧），跳过时加精确时长；按它算时长的 shots.py 补齐、`at_cue`、`drift` 在跳过之后就和整段渲染不同（`SHOTS=` 局部重渲也受影响） | 跳过的 play 按渲染时同样的浮点运算推进时钟（`FAST_SKIP_TIME=exact` 恢复原版） | 第四章 Fig77Feder 并行版原先 741 帧对不上 |
@@ -103,10 +105,12 @@ python fastrender.py slots                                       看全机渲染
 | 片段 | 原版 manim | fastrender 单进程 | prender -j 4 | -j 8 |
 |---|---|---|---|---|
 | TraceOneRay（31 s，矢量） | 142 s | 59–73 s（12-08 早些的版本） | 44 s | — |
-| 第三章 EquationsToMin（60 s，公式、地形图、4 个镜头） | 255 s | 85–95 s | 54.5 s | 48.6 s |
+| 第三章 EquationsToMin（60 s，公式、地形图、4 个镜头） | 255 s | 77.9 s | 54.5 s（早些的版本） | 44.2–44.4 s |
 | 第四章 Fig77Feder（36 s，照片页，大图推镜） | 332 s | 70 s | 64.3 s | 66.4 s |
 
-并行版和单进程整段渲染逐字节相同（成片和每个分段视频，`--check` 验证）。切段按探测时实测的每帧成本（画一帧 + 走一步动画插值）估算，让最大的一份尽量小；单个 play 不拆，所以一个动画特别重时（照片页的大图推镜）并行快不了多少，prender 会提示。进程再多也不更快：每个进程都要启动 manim、把前面跳过的动画在 construct 里重走一遍，8 个物理核；12 进程内存峰值约 7.5–10 GB。显卡编码单元只有一个：4K H.265 几路加起来 p1 约 190 帧/秒、p3 120、p5 68。
+并行版和单进程整段渲染逐字节相同（成片和每个分段视频，`--check` 验证）。切段：探测时每个动画量画一帧、走一步插值、跳过它、以及它前面 construct 建对象各要多久；每个分进程的成本 = 启动 + 重走前面所有动画（打七折，并行时重走被拖慢得比渲染少）+ 渲染自己那段，二分让最慢的那个尽量快；越靠后的进程分到的画面越少，再多进程不划算时会少开几个。单个 play 不拆，一个动画特别重时（照片页的大图推镜）并行快不了多少，prender 会提示。分进程里 OpenMP 空闲不忙等、OpenBLAS 单线程。
+
+**12 进程（12-08 晚专门测过）**：这台 8 核 16 线程的笔记本上 12 进程不比 8 进程快（EquationsToMin：8 进程 44–46 s，12 进程 47–49 s，16 进程 57 s）。不是代码的问题：同一帧单进程只要约 22 ms CPU，8 进程并行时要约 54 ms——全核满载睿频下降、两个进程挤一个物理核的超线程、8 份 4K 帧挤三级缓存和内存带宽；8 个进程的 CPU 已经用满，再多只是加上重走前面动画的重复劳动（12 进程重走合计约 60 s）。所以默认进程数 = 物理核数，全机名额默认也是 8，`-j 12` 会自动按 8 份切；核更多的机器设 `FAST_SLOTS` 和 `-j` 即可。线程池（numba workqueue / OpenMP 不忙等）只差约 2 s，CUDA 帮不上（见“试过但不用的”）。显卡编码单元只有一个：4K H.265 几路加起来 p1 约 190 帧/秒、p3 120、p5 68。
 
 几个会话同时出片（已实测）：两个 `parallel -j 4` 同时渲染同一个场景、同一个媒体目录，名额设 3：同一时刻最多 3 个进程在画，4 个进程排队 9–13 s，两份成片逐字节相同，临时目录各自清理干净。改过 fastrender.py 后第一次运行要多花约 20 s 编译 numba 内核（之后读磁盘缓存）。
 
