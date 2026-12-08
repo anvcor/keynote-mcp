@@ -4,8 +4,8 @@
 数字：地形和路径都由 doublet.py 实际算出（第一次渲染要算几十秒，结果缓存在 _landscape_*.npy）。
 
 渲染（在 manim_3b1b 目录下）：
-    manim -ql --media_dir media examples/damped_least_squares.py DampedLeastSquares      预览 480p15
-    manim -qh --media_dir media examples/damped_least_squares.py DampedLeastSquares      正式 1080p60
+    fr render -ql --media_dir media examples/damped_least_squares.py DampedLeastSquares    预览 480p15
+    fr parallel -qk --media_dir media examples/damped_least_squares.py DampedLeastSquares  正式 4K60（fr = fastrender，见 README「渲染」）
 """
 import math
 import os

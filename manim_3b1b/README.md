@@ -28,7 +28,7 @@
 | 规格对比 | F 值对视场、速度、价格这类对比画成散点，在点旁标名字、需要时画圈，不用柱状图（作者 12-08：“不要柱状，可以只有坐标焦点然后花圈”） |
 | 设计演变 | 要讲“一只镜头怎样一步步设计出来”，用作者自己存下的设计版本（如 35AIR_II 的 E1–E11），不要拿一只做好的专利镜头再跑优化（作者 12-07：“看起来就像拿已经做好的专利成品镜头继续跑了，没能说明什么”）。这些版本之间会改结构和规格，不是一条单调下降的评价函数，不要画成下降曲线；是否公开由作者定 |
 | 首尾 | 每段首尾各留约 0.8 秒黑场，留给剪辑做过渡 |
-| 出片 | 1920×1080，60 帧（`-qh`）；要 4K60 见下面“4K60 出片” |
+| 出片 | 正式片 3840×2160，60 帧（`-qk`），一律用 `fastrender.py` 出（见下面“渲染”和“4K60 出片”）；1080p60 用 `-qh` |
 
 ## 环境
 
@@ -42,18 +42,19 @@
 
 ## 渲染
 
-在本目录下（`manim` 换成 `E:\Download\manim\.venv\Scripts\manim.exe`）：
+**默认一律用 `fastrender.py` 出片**（2026-12-08 起），不直接敲 `manim`：参数和 manim 命令行完全一样，画面和原版逐像素相同，只是快，并且拿全机渲染名额（几个会话同时出片不会挤爆机器）。下面的 `fr` 代表 `E:\Download\manim\.venv\Scripts\python.exe E:\Download\keynote-mcp\manim_3b1bastrender.py`，在 PowerShell 里、本目录下：
 
 ```
-manim -ql --media_dir media examples/trace_one_ray.py TraceOneRay                    预览 480p15，几秒到十几秒
-manim -qh --media_dir media examples/trace_one_ray.py TraceOneRay                    正式 1080p60，一段约 1–2 分钟
-manim -ql -s --media_dir media examples/trace_one_ray.py TraceOneRay                 只出最后一帧
-python grab.py media/videos/trace_one_ray/480p15/TraceOneRay.mp4 check.jpg 5 12 19   抽几帧拼成一张检查图
-manim -ql --save_sections --media_dir media examples/shots_demo.py ShotsDemo         按镜号分段渲染（场景里用 shots.py）
-python shots.py sheet media/videos/shots_demo/480p15/sections check.jpg             每个镜头首、中、末三帧，标镜号
+fr render -ql --media_dir media examples/trace_one_ray.py TraceOneRay                   预览 480p15，几秒到十几秒
+fr render -ql -s --media_dir media examples/trace_one_ray.py TraceOneRay                只出最后一帧
+fr parallel -qk --disable_caching --media_dir media examples/trace_one_ray.py TraceOneRay   正式 4K60（H.265），拆给 8 个进程
+fr render -qh --media_dir media examples/trace_one_ray.py TraceOneRay                   1080p60
+python grab.py media/videos/trace_one_ray/480p15/TraceOneRay.mp4 check.jpg 5 12 19      抽几帧拼成一张检查图
+fr render -ql --save_sections --media_dir media examples/shots_demo.py ShotsDemo        按镜号分段渲染（场景里用 shots.py）
+python shots.py sheet media/videos/shots_demo/480p15/sections check.jpg                每个镜头首、中、末三帧，标镜号
 ```
 
-`media/` 不进仓库。每改一次都先 `-ql` 渲染、用 `grab.py` 抽帧看过，再出 `-qh`。
+`media/` 不进仓库。每改一次都先 `-ql` 渲染、用 `grab.py` 抽帧看过，再出正式片。只有对照原版、怀疑加速层有问题时才直接用 `E:\Download\manim\.venv\Scripts\manim.exe`（或 `$env:FAST_CODEC="off"`）；直接用 manim 的进程不拿渲染名额。完整的出片流程见 [工作流.md](工作流.md)「出片命令」。
 
 ### 4K60 出片：fastrender + prender（2026-12-08）
 

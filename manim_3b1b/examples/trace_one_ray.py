@@ -4,8 +4,8 @@
 数字：角度和折射率是 optics.py 实际追迹的结果；每面耗时取自岡崎文次 1974 表 3（斜光線：手算约 4 分，FUJIC 约 0.25 秒）。
 
 渲染（在 manim_3b1b 目录下）：
-    manim -ql --media_dir media examples/trace_one_ray.py TraceOneRay      预览 480p15
-    manim -qh --media_dir media examples/trace_one_ray.py TraceOneRay      正式 1080p60
+    fr render -ql --media_dir media examples/trace_one_ray.py TraceOneRay        预览 480p15
+    fr parallel -qk --media_dir media examples/trace_one_ray.py TraceOneRay      正式 4K60（fr = fastrender，见 README「渲染」）
 """
 import math
 import os

@@ -7,7 +7,7 @@ S03 代入实际数，下面一行是算出来的结果。
 数字：n1 = 1.000，n2 = 1.620，θ1 = 30°，θ2 由折射定律算出（17.98°），不是手填的。
 
 渲染（在 manim_3b1b 目录下）：
-    manim -ql --save_sections --media_dir media examples/shots_demo.py ShotsDemo
+    fr render -ql --save_sections --media_dir media examples/shots_demo.py ShotsDemo    （fr = fastrender，见 README「渲染」）
     python shots.py sheet media/videos/shots_demo/480p15/sections check.jpg
 有配音时：把 S01.mp3… 放进一个目录，python shots.py timing <目录> timing.json，再渲染，每个镜头会补足到配音时长。
 """

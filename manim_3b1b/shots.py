@@ -14,7 +14,7 @@
             S.finish()               # 补足最后一段，打印每段的动画时长和配音时长
 
 渲染加 --save_sections，每个镜头另出一个 mp4，在 media/videos/<文件名>/<质量>/sections/。
-只改了几个镜头时：SHOTS=S03,S05 manim -ql ...  其余镜头只算不画，几秒就到。
+只改了几个镜头时：$env:SHOTS="S03,S05"; fastrender.py render -ql ...  其余镜头只算不画，几秒就到（出片命令见 工作流.md「出片命令」）。
 
 命令行（用 manim 的 venv 里的 python）：
 
