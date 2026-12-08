@@ -22,3 +22,8 @@ test/out_win/
 test/副本/
 ~$*.pptx
 tools/*.log
+
+# manim 3b1b: rendered media and cached computations
+manim_3b1b/media/
+manim_3b1b/**/media/
+manim_3b1b/**/_landscape_*.npy

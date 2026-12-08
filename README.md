@@ -12,6 +12,7 @@
 | 1. 开题、逐帧陪写 `文稿.md`；每帧前 `feishu_pull` 收回作者在飞书里的改动 | Claude 陪作者写 | [skills/lens-video-script](skills/lens-video-script/SKILL.md)、「飞书同步」一节 |
 | 2. 按 `[图N]` 做 Keynote 页和动画，段落写进演讲者备注 | Claude 调用本仓库的 Keynote MCP | `add_slide` `add_image` `add_text` `magic_move_step` `chapter_card` `set_notes`；[结构图规范.md](结构图规范.md)、[MTF页规范.md](MTF页规范.md) |
 | 　在 Windows 上时：先做 PowerPoint 草稿，再到 Mac 上 `import_pptx` 重做 | 同上 | 「Windows」一节、[经验/35之月.md](经验/35之月.md)、[经验/星曜35APO.md](经验/星曜35APO.md)、[经验/思锐AF24.md](经验/思锐AF24.md)、[经验/美科MIX三剑客.md](经验/美科MIX三剑客.md) |
+| 　要讲原理、需要东西动起来的片段：另一条路，用 manim 做讲解动画（3b1b 流派，样式和 Keynote 模板分开） | 作者定讲解稿、审分镜和检查图；Claude 拆分镜、算数、写场景、渲染自查、按配音对时 | [manim_3b1b/](manim_3b1b/README.md)、[manim_3b1b/工作流.md](manim_3b1b/工作流.md)、[经验/光学设计方法史_manim.md](经验/光学设计方法史_manim.md) |
 | 3. 检查效果 | Claude 先自查，再由作者审核 | `view_slide`（把页面渲染成图片给 Claude 看） |
 | 4. 导出动画视频 | **作者在 Keynote 里手动导出** | 「视频导出」一节 |
 | 5. 配音 | Claude 在作者的 Chrome 里操作火山引擎 TTS，按段落小块合成、测速、拼接 | [配音.md](配音.md)、`tools/tts_*.py`、`tools/tts_batch.js` |
@@ -23,6 +24,17 @@
 | 11. 图文 | 同一篇文稿做成小红书长文导入用的 docx（官方一键排版出 3:5 卡片，超字数按章节拆篇）、压成知乎导入用的 docx，Claude 在作者的 Chrome 里填好，作者确认后发布 | [图文发布.md](图文发布.md)、`tools/xhs_longform.py`、`tools/zhihu_docx.py` |
 
 每期做完把经验记进 [经验/](经验/)，下一期开工前先读。
+
+### 两种做画面的方法
+
+| | Keynote / PowerPoint 页 | manim 讲解动画（3b1b 流派） |
+|---|---|---|
+| 适合 | 产品页、结构图、MTF 页、数据、章节卡 | 讲原理：光线逐面折射、优化一步步下降、参数一变图形跟着变 |
+| 样式 | #2C2C2C 深灰模板，中文，Helvetica Neue / PingFang SC，强调红 #FC4B3E | 纯黑底，3b1b 调色板，画面只用英文短标签，Computer Modern 字体 |
+| 产物 | .key / .pptx，作者在 Keynote 里导出视频 | 直接渲染出 1080p60 的 mp4 |
+| 说明 | 本文件下面的「Keynote MCP」 | [manim_3b1b/README.md](manim_3b1b/README.md) |
+
+两派的样式互不套用。
 
 ### 两个 skill 怎么装
 
@@ -590,6 +602,18 @@ keynote-mcp/
                            extract_svgs.py       把 pptx 里的 SVG 图片连同位置导出来，交给 Mac 重做
                            images_manifest.py    pptx 里每张图 → 原图文件（KMCP_FILE 标签 / 缩略图相关性）、位置、是否被压缩
                            chart_layers.py       曲线图拆成底图 + 曲线原像素层（给擦除动画；两边都能用，见 MTF页规范.md）
+  manim_3b1b/            另一种做画面的方法：manim 讲解动画（3b1b 流派），说明见 manim_3b1b/README.md
+    工作流.md              人和 agent 一起做：七步、两道关口、分镜表、审片单、配音对时
+    style3b1b.py           底色、颜色分工、边距、推近 / 拉远的记账、镜片画法；导入时把 TinyTeX 补进 PATH
+    cmtext.py              不用 LaTeX 的 Computer Modern 排字（matplotlib mathtext → manim 矢量；12-08 起数字公式改用 MathTex）
+    optics.py              子午面球面光线追迹 + Cooke 三片式样例
+    lensdraw.py            真实镜头剖面（结构图规范）和点列图（Bokeh_Simulation 画法），数据来自 lens-bench 内核
+    shots.py               镜号工具：一个镜号一段、按配音补时长、每镜检查图、配音轨
+    fastrender.py          4K60 出片的加速启动器（H.265 NVENC 默认）；prender.py 把一个场景拆给几个进程并行画
+    slots.py               机器级渲染名额，几个会话同时出片时排队
+    grab.py                从 mp4 抽帧拼检查图
+    templates/分镜表.md    分镜表模板
+    examples/              范例：追一条光线、阻尼最小二乘、双胶合、镜号演示、LaTeX 与 mathtext 对照
   经验/                   每一期的协作经验
   方案.md                 方案和 Windows 评估
 ```
