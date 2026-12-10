@@ -1,10 +1,13 @@
 """把视频文稿 docx 做成小红书「长文」导入用的 docx，超字数就按章节拆篇（见 图文发布.md）。
 
 用法: python tools/xhs_longform.py 文稿.docx 输出目录 [--chapters 镜头外观,光学设计] [--number]
-                                   [--limit 9500] [--img-cost 140] [--width 1600] [--quality 84]
+                                   [--limit 9000] [--img-cost 0] [--width 1600] [--quality 84]
 
-- 长文编辑器字数上限 10000，图片也算字：每张约 140（等于图片链接长度，2026-12-06《美科MIX三剑客》实测）。
-  估算 = 汉字 / 标点各算 1、连续的英文数字算 1 + 每张图 --img-cost；实测比估算多约 1.3%，所以默认按 9500 拆。
+- 长文编辑器字数上限 10000。2026-12-10 改版后图片不再算字（美科MIX整篇 40 图显示 5,413 字），一般整篇一篇发完、
+  不用这个脚本：直接导入 zhihu_docx.py 出的整篇 docx。正文本身超过约 9500 字时才用它拆。
+  2026-12-06 时每张图约算 140 字（等于图片链接长度），那时要传 --img-cost 140。
+  估算 = 汉字 / 标点各算 1、连续的英文数字算 1 + 每张图 --img-cost。编辑器的数比估算多：12-06 约 1.3%，
+  12-10 美科MIX整篇估算 5118、编辑器 5,413（约 6%），所以默认按 9000 拆。
 - 拆篇：先求最少篇数，再在所有切法里优先切在章节开头，其次各篇字数接近；章节切不开才切在段落之间（图跟着后面那段）。
 - 配图转成 --width 宽的 JPEG；第一段（文稿名）去掉，标题在长文编辑器里单独填；章节用标题 1（导入后是 H1）。
 输出: 输出目录/longform_1.docx …，打印每篇的图数和估算字数。
@@ -18,8 +21,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("src"); ap.add_argument("out")
 ap.add_argument("--chapters", default="", help="当作章节标题的行（逗号分隔），飞书导出的 docx 标题常常没有标题样式")
 ap.add_argument("--number", action="store_true", help="章节名前加 一 二 三…（名为「结尾」「总结」的不加）")
-ap.add_argument("--limit", type=int, default=9500, help="每篇估算字数上限（编辑器上限 10000，留余量）")
-ap.add_argument("--img-cost", type=int, default=140, help="每张图算多少字")
+ap.add_argument("--limit", type=int, default=9000, help="每篇估算字数上限（编辑器上限 10000，编辑器的数比估算多约 6%，留余量）")
+ap.add_argument("--img-cost", type=int, default=0, help="每张图算多少字（12-10 起编辑器不算图片，0；旧规则 140）")
 ap.add_argument("--width", type=int, default=1600); ap.add_argument("--quality", type=int, default=84)
 a = ap.parse_args()
 CN = "一二三四五六七八九十"

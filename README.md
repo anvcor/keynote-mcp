@@ -22,7 +22,7 @@
 | 8. 音量和声道、审片、导出成片 | Claude 在达芬奇界面里设音量和声道，作者审片、导出 | — |
 | 9. 字幕 | Claude 按配音原文生成和成片同名的 SRT（不用语音识别） | `skills/davinci-slide-edit/scripts/tts_srt.py` |
 | 10. B 站投稿 | Claude 在作者的 Chrome 里填投稿页（视频由作者拖进去），作者确认后投稿 | [投稿.md](投稿.md)、`skills/davinci-slide-edit/scripts/chapters.py`（章节） |
-| 11. 图文 | 同一篇文稿做成小红书长文导入用的 docx（官方一键排版出 3:5 卡片，超字数按章节拆篇）、压成知乎导入用的 docx，Claude 在作者的 Chrome 里填好，作者确认后发布 | [图文发布.md](图文发布.md)、`tools/xhs_longform.py`、`tools/zhihu_docx.py` |
+| 11. 图文 | 同一篇文稿压成整篇 docx，小红书用官方长文导入（3:5 卡片、深蓝配色，一篇发完）、知乎导入成文章，Claude 在作者的 Chrome 里填好，作者确认后发布 | [图文发布.md](图文发布.md)、`tools/xhs_longform.py`、`tools/zhihu_docx.py` |
 
 每期做完把经验记进 [经验/](经验/)，下一期开工前先读。
 
@@ -629,10 +629,10 @@ keynote-mcp/
                            tts_join.py           小块拼成每章 mp3 + 段落时间表.csv
                            tts_remap.py          改稿重切块后，已合成的块按文字相同搬到新块号，列出还要合成的
                            tts_check_speed.py    逐句测 TTS 配音的语速（不用 GPU）
-                           xhs_longform.py       文稿 docx 做成小红书长文导入用的 docx，超 10000 字（每图算 140）按章节拆篇
+                           xhs_longform.py       正文超 10000 字时把文稿 docx 按章节拆成几篇长文（12-10 起图片不算字，一般不用拆）
                            xhs_pages.py          文稿 docx 排成小红书 3:4 长图，按 18 张一篇拆（备用）
                            file_serve.py         本机只读文件服务（CORS），让 B 站 / 小红书页面自己取大文件，不用作者拖
-                           zhihu_docx.py         文稿 docx 压成知乎导入用的小 docx
+                           zhihu_docx.py         文稿 docx 压成导入用的小 docx（知乎文章和小红书长文共用）
                            ppt_clip_cleaner.py   PowerPoint 复制后飞书能粘贴（启动 / 停止 .bat）
                            cpu_yield.ps1         贴飞书前把 Chrome 后台标签页从 Idle 提到 Normal（boost / restore / status）
                            prep_assets.py        开题备料：结构图、各对焦位置 MTF、专利页、数据卡 facts.json、素材清单.md
