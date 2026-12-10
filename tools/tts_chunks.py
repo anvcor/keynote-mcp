@@ -85,8 +85,9 @@ for si, (name, paras) in enumerate(chapters, 1):
         for k, t in enumerate(parts):
             chunks.append({"seg": si, "chapter": name, "para": pi, "fig": fg, "part": k,
                            "last_in_para": k == len(parts) - 1, "text": t})
+_w = max(2, len(str(len(chunks))))      # 100 块以上用 c001（c10 和 c100 不能互为前缀，tts_join 按前缀找文件）
 for i, c in enumerate(chunks, 1):
-    c["id"] = f"c{i:02d}"
+    c["id"] = f"c{i:0{_w}d}"
 json.dump(chunks, open(os.path.join(a.out, "chunks.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 print(f"{len(chapters)} 章, {len(chunks)} 块, 最长 {max(len(c['text']) for c in chunks)} 字")
 for si, (name, paras) in enumerate(chapters, 1):

@@ -189,6 +189,70 @@ def _copy_tex(src: Path, dst: Path, atomic: bool = False) -> int:
     return n
 
 
+_JOB = None  # Windows 作业对象：父进程一退出（包括被强制结束），作业里的分进程跟着结束
+
+
+def _kill_with_parent(proc) -> None:
+    """把分进程放进一个“关闭即结束”的作业对象（JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE）。父进程无论怎么退出
+    （Ctrl+C、关窗口、被任务管理器 / Stop-Process 结束），系统关掉作业句柄时都会结束里面的进程，不会留下
+    还占着渲染名额的孤儿。非 Windows 或设置失败时什么都不做（下面的 finally 仍会在正常异常时结束它们）。"""
+    global _JOB
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        if _JOB is None:
+            class BASIC(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD)]
+
+            class IOC(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in ("R", "W", "O", "RB", "WB", "OB")]
+
+            class EXT(ctypes.Structure):
+                _fields_ = [("Basic", BASIC), ("Io", IOC), ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                return
+            info = EXT()
+            info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
+                return
+            _JOB = job
+        k32.AssignProcessToJobObject(wintypes.HANDLE(_JOB), wintypes.HANDLE(int(proc._handle)))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _stop_all(procs) -> None:
+    """结束还在跑的分进程（先请求结束，3 秒后强制）。"""
+    alive = [p for p, *_ in procs if p.poll() is None]
+    for p in alive:
+        try:
+            p.terminate()
+        except OSError:
+            pass
+    t = time.time()
+    for p in alive:
+        try:
+            p.wait(timeout=max(0.1, 3 - (time.time() - t)))
+        except subprocess.TimeoutExpired:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
 def _find_video(root: Path, scene: str, out_name: str | None):
     name = (out_name or scene)
     name = name if name.endswith(".mp4") else name + ".mp4"
@@ -312,18 +376,31 @@ def main(argv):
         log = open(work / f"w{k}.log", "w", encoding="utf8")
         e = dict(wenv, FAST_TIMELINE_OUT=str(work / f"w{k}.tl.json"))
         launched.append(time.time())
-        procs.append((subprocess.Popen(cmd, env=e, stdout=log, stderr=subprocess.STDOUT), log, wdir))
+        p = subprocess.Popen(cmd, env=e, stdout=log, stderr=subprocess.STDOUT)
+        _kill_with_parent(p)
+        procs.append((p, log, wdir))
     failed, done = [], {}
-    while len(done) < len(procs):
-        for k, (p, log, _) in enumerate(procs):
-            if k not in done and p.poll() is not None:
-                done[k] = time.time() - t1
-                log.close()
-                if p.returncode:
-                    failed.append(k)
-        time.sleep(0.2)
+    ok = False
+    try:
+        while len(done) < len(procs):
+            for k, (p, log, _) in enumerate(procs):
+                if k not in done and p.poll() is not None:
+                    done[k] = time.time() - t1
+                    log.close()
+                    if p.returncode:
+                        failed.append(k)
+            if failed:
+                break  # 一个失败就不必等其余的画完
+            time.sleep(0.2)
+        ok = not failed
+    finally:
+        if not ok:  # 失败、Ctrl+C 或别的异常：其余分进程一起结束，放出渲染名额
+            _stop_all(procs)
+            for k, (p, log, _) in enumerate(procs):
+                if not log.closed:
+                    log.close()
     if failed:
-        sys.exit(f"prender: 进程 {failed} 失败，见 {work}\\w<k>.log")
+        sys.exit(f"prender: 进程 {failed} 失败（其余进程已结束），见 {work}\\w<k>.log")
     print(f"prender: 渲染 {time.time() - t1:.1f} s（各进程 " + " ".join(f"{done[k]:.0f}" for k in range(len(procs)))
           + " s）", flush=True)
     if known.timeline:

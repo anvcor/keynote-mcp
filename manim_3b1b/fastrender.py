@@ -387,6 +387,57 @@ def _concat_demuxer(input_files, output_file, list_path=None) -> None:
         inp.close()
 
 
+# ----------------------------------------------------------------------------- SVG 磁盘缓存的大小上限
+def prune_svg_cache(svg_dir, cap_mb=None, every_s=600.0) -> tuple[int, int]:
+    """SVG 解析缓存超过上限（FAST_SVG_CACHE_MB，默认 1024 MB）时，按“最近一次用到”的时间从旧往新删，
+    删到上限的 80%。命中时会 touch 文件，所以常用的公式留得住。几个进程同时开工时只有一个真的去扫：
+    目录里的 .pruned 标记 every_s 秒内刷新过就跳过。正被别的进程读的文件删不掉就跳过（读的一方失败了会
+    自己退回重新解析）。返回 (删掉的文件数, 删前总字节数)。"""
+    from pathlib import Path as _P
+
+    d = _P(svg_dir)
+    if cap_mb is None:
+        try:
+            cap_mb = float(os.environ.get("FAST_SVG_CACHE_MB", "1024"))
+        except ValueError:
+            cap_mb = 1024.0
+    if cap_mb <= 0 or not d.is_dir():
+        return 0, 0
+    mark = d / ".pruned"
+    try:
+        if every_s and mark.exists() and _time.time() - mark.stat().st_mtime < every_s:
+            return 0, 0
+        mark.touch()
+    except OSError:
+        return 0, 0
+    entries = []
+    total = 0
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name.endswith(".pkl") and e.is_file():
+                    st = e.stat()
+                    entries.append((st.st_mtime, st.st_size, e.path))
+                    total += st.st_size
+    except OSError:
+        return 0, 0
+    cap = cap_mb * 1024 * 1024
+    if total <= cap:
+        return 0, total
+    entries.sort()  # 最久没用的在前
+    target, size, removed = 0.8 * cap, total, 0
+    for _, sz, p in entries:
+        if size <= target:
+            break
+        try:
+            os.remove(p)
+            size -= sz
+            removed += 1
+        except OSError:
+            pass
+    return removed, total
+
+
 # ----------------------------------------------------------------------------- 编码器选择
 def _nvenc_ok(codec: str) -> bool:
     if os.environ.get("FAST_CODEC_OK") == codec:
@@ -957,6 +1008,7 @@ def enable() -> dict:
                 __import__("tempfile").gettempdir(), "manim_svgcache"))
         )
         orig_init_svg = _svgm.SVGMobject.init_svg_mobject
+        prune_svg_cache(svg_dir)
 
         def init_svg_mobject(self, use_svg_cache):
             if not use_svg_cache:
@@ -977,6 +1029,10 @@ def enable() -> dict:
                 try:
                     with open(f, "rb") as fh:
                         _svgm.SVG_HASH_TO_MOB_MAP[hv] = pickle.load(fh)
+                    try:
+                        os.utime(f)  # 记下最近一次用到（超出上限时先删最久没用的）
+                    except OSError:
+                        pass
                     return orig_init_svg(self, use_svg_cache)  # 走原版的缓存命中分支
                 except Exception:  # noqa: BLE001
                     _svgm.SVG_HASH_TO_MOB_MAP.pop(hv, None)

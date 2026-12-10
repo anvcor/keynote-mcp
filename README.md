@@ -12,11 +12,12 @@
 | 1. 开题、逐帧陪写 `文稿.md`；每帧前 `feishu_pull` 收回作者在飞书里的改动 | Claude 陪作者写 | [skills/lens-video-script](skills/lens-video-script/SKILL.md)、「飞书同步」一节 |
 | 2. 按 `[图N]` 做 Keynote 页和动画，段落写进演讲者备注 | Claude 调用本仓库的 Keynote MCP | `add_slide` `add_image` `add_text` `magic_move_step` `chapter_card` `set_notes`；[结构图规范.md](结构图规范.md)、[MTF页规范.md](MTF页规范.md) |
 | 　在 Windows 上时：先做 PowerPoint 草稿，再到 Mac 上 `import_pptx` 重做 | 同上 | 「Windows」一节、[经验/35之月.md](经验/35之月.md)、[经验/星曜35APO.md](经验/星曜35APO.md)、[经验/思锐AF24.md](经验/思锐AF24.md)、[经验/美科MIX三剑客.md](经验/美科MIX三剑客.md) |
-| 　要讲原理、需要东西动起来的片段：另一条路，用 manim 做讲解动画（3b1b 流派，样式和 Keynote 模板分开） | 作者定讲解稿、审分镜和检查图；Claude 拆分镜、算数、写场景、渲染自查、按配音对时 | [manim_3b1b/](manim_3b1b/README.md)、[manim_3b1b/工作流.md](manim_3b1b/工作流.md)、[经验/光学设计方法史_manim.md](经验/光学设计方法史_manim.md) |
+| 　要讲原理、需要东西动起来的片段：另一条路，用 manim 做讲解动画（3b1b 流派，样式和 Keynote 模板分开） | 作者定讲解稿、审分镜和检查图；Claude 拆分镜、算数、写场景、渲染自查、按配音对时 | [manim_3b1b/](manim_3b1b/README.md)、[manim_3b1b/工作流.md](manim_3b1b/工作流.md)、[经验/光学设计方法史_manim.md](经验/光学设计方法史_manim.md)、[经验/光学设计方法史.md](经验/光学设计方法史.md)（整期全流程） |
 | 3. 检查效果 | Claude 先自查，再由作者审核 | `view_slide`（把页面渲染成图片给 Claude 看） |
 | 4. 导出动画视频 | **作者在 Keynote 里手动导出** | 「视频导出」一节 |
-| 5. 配音 | Claude 在作者的 Chrome 里操作火山引擎 TTS，按段落小块合成、测速、拼接 | [配音.md](配音.md)、`tools/tts_*.py`、`tools/tts_batch.js` |
+| 5. 配音 | Claude 在作者的 Chrome 里操作火山引擎 TTS，按段落小块合成、测速、拼接；改稿后只重配改过的块（`tools/tts_remap.py`） | [配音.md](配音.md)、`tools/tts_*.py`、`tools/tts_batch.js` |
 | 6. 剪辑：按配音铺幻灯片视频 | Claude 调用 DaVinci Resolve 脚本 API | [skills/davinci-slide-edit](skills/davinci-slide-edit/SKILL.md) |
+| 　manim 长片：4K60 分段按配音对时，收成 clips.csv + FCPXML 进达芬奇；预告片配乐挑段、卡点 | Claude 出片、收片、生成并核对时间线；作者在达芬奇里配乐、精剪 | 「长片后期」一节、`tools/video/`、[经验/光学设计方法史.md](经验/光学设计方法史.md) |
 | 7. 配乐 | 同上 | `skills/davinci-slide-edit/scripts/add_bgm.py` |
 | 8. 音量和声道、审片、导出成片 | Claude 在达芬奇界面里设音量和声道，作者审片、导出 | — |
 | 9. 字幕 | Claude 按配音原文生成和成片同名的 SRT（不用语音识别） | `skills/davinci-slide-edit/scripts/tts_srt.py` |
@@ -31,7 +32,7 @@
 |---|---|---|
 | 适合 | 产品页、结构图、MTF 页、数据、章节卡 | 讲原理：光线逐面折射、优化一步步下降、参数一变图形跟着变 |
 | 样式 | #2C2C2C 深灰模板，中文，Helvetica Neue / PingFang SC，强调红 #FC4B3E | 纯黑底，3b1b 调色板，画面只用英文短标签，Computer Modern 字体 |
-| 产物 | .key / .pptx，作者在 Keynote 里导出视频 | 直接渲染出 1080p60 的 mp4 |
+| 产物 | .key / .pptx，作者在 Keynote 里导出视频 | 直接渲染出 4K60 的 mp4（按镜号分段，12-09 起正式片一律 4K60） |
 | 说明 | 本文件下面的「Keynote MCP」 | [manim_3b1b/README.md](manim_3b1b/README.md) |
 
 两派的样式互不套用。
@@ -354,6 +355,46 @@ python tools/prep_assets.py build <课题文件夹>   # 每支镜头一个 CODE 
 - 自动导出时会在视频旁边写一份 `.slides.json`，记录每页在视频里的起止时间和对应的图号，可以给达芬奇对位用。
 - Keynote 只在 `resolution=native`（按文稿原始尺寸导出）时使用指定的编码（HEVC、ProRes）；4K 预设一律是 H.264。
 
+## 长片后期：`tools/video/`
+
+《光学设计方法史》（2026-12）整期画面用 manim 做，配音按章整段配，成片在达芬奇里拼。从那一期项目里收进来的通用脚本，路径和那一期写死的结构都改成了参数，每个都在那一期的数据上跑过、结果和原脚本一致。来龙去脉见 [经验/光学设计方法史.md](经验/光学设计方法史.md)。都用装了 numpy / scipy / PyAV / Pillow 的 Python（manim 的 venv 就行），PyAV 在 Git Bash 下可能崩，放 PowerShell 里跑。
+
+**镜头和成片**
+
+```
+python -X utf8 tools/video/hold_scan.py preview_2.mp4 shot_times.csv --seg 2 --out hold_2.csv
+python tools/video/grab_still.py 4K分段.mp4 stills/A-S01.png [--before 旧图.png] [--size 1920x1080]
+python tools/video/grab_still.py --check stills
+python -X utf8 tools/video/collect_sections.py --times shot_times.csv --seg 2 --out E:\proj\final_4k\2_ch1 E:\proj\animation\ch1_method\media
+python -X utf8 tools/video/fcpxml.py clips full.fcpxml --seg "final_4k/1_opening_clips.csv;配音/1.mp3;开场" --seg "final_4k/2_ch1_clips.csv;配音/2.mp3;第一章"
+python -X utf8 tools/video/fcpxml.py check full.fcpxml --seg ... --probe
+<otio venv>\Scripts\python.exe -X utf8 tools/video/verify_fcpxml.py otio full.fcpxml
+python -X utf8 tools/video/verify_fcpxml.py filmcraft full.fcpxml --frames 5,600,3000 [--cli filmcraft-cli.exe]
+```
+
+- `hold_scan.py`：读一条已经按镜头起点对齐的预览，逐镜量镜尾静止秒数和黑场秒数，列出静止 ≥ 5 s、黑 ≥ 0.8 s 的镜头。用来查“旁白还在念、画面已经停了或黑了”。
+- `grab_still.py`：从一段分段视频里挑“停住、信息最全、不是黑场”的一帧存成截图（飞书配图用）。不按固定时刻取，取完自查亮度，黑图不写。
+- `collect_sections.py`：把 manim `--save_sections` 出的分段按镜头表（shot, start, dur）硬链接进一个文件夹（`NNN_<镜号>.mp4`），写 clips.csv（起点帧、分段帧数、槽长）。某个类重渲后要重跑；只换不对的链接，被占用的文件列出来。
+- `fcpxml.py`：clips.csv + 配音 / 配乐 → FCPXML 1.9。V1 每镜按起点帧放，分段比槽短 1 帧时补一个 `+1f` 末帧延长，不留黑帧；`--seg` 里音频写成 `路径[@源入点秒][#轨]`（配乐 `#-2`）。写完自动用独立解析器逐个片段核对。也能当库用（`Doc` / `Timeline` / `load_placements`）。
+- `verify_fcpxml.py`：用 OpenTimelineIO 和 FilmCraft（无界面 `filmcraft-cli`，路径用 `--cli` 或环境变量 `FILMCRAFT_CLI`）再读一遍，FilmCraft 还会抽几个时刻渲成图和源帧比。
+
+**预告片配乐**
+
+```
+python -I tools/video/bgm_pick.py features <音乐目录> <缓存目录>
+python -I tools/video/bgm_pick.py spec > my_spec.json        改成这一支预告的节拍（冷开头、旁白段、推进、高点、片名落点）
+python -I tools/video/bgm_pick.py score <缓存目录> --spec my_spec.json
+python -I tools/video/bgm_mix.py --music 曲子.flac --piece 0:end:93.75 --vo 旁白轨.wav --vo-csv edl.csv --land 82.367 --video 粗剪.mp4 --out try05
+python -I tools/video/beatmap.py 曲子.flac --start 82 --end 194.4 --out beats.json
+```
+
+- `bgm_pick.py`：一批曲子提响度、起音、色度，按想要的响度起伏滑窗打分（也试同一首拼两段），列出入点。只用来把几十首筛到几首，最后靠听。
+- `bgm_mix.py`：出一版试配：摆曲子、让最强的起音落在片名切点、淡入淡出、归一到 −14 LUFS、旁白处压低 11 dB（空隙小的两句并成一段）、−1 dBFS 限幅，套回预览视频；报告旁白比音乐高多少。
+- `beatmap.py`：拍长、拍点、局部速度、拍子候选、重音、织体变化。拍点做直线拟合当拍网格，剪点卡在网格上。小节线要结合低音换和弦和试听定，脚本给的拍子只作参考。
+- `audio_util.py`：上面三个共用的解码、K 计权、积分响度、限幅、压低包络。
+
+另外：`tools/tts_remap.py`（改稿后按文字相同把已合成的块搬到新块号，只重配改过的）；`manim_3b1b/raster.py`（地形 4K 不出锯齿）、`manim_3b1b/crop_guard.py`（扫描页裁切不切字），见 [manim_3b1b/README.md](manim_3b1b/README.md)。
+
 ## Windows
 
 **Keynote 没有 Windows 版**，也不能把 Keynote.app 拷到 Windows 上运行：它是 macOS 专用程序，依赖 80 多个 macOS 系统组件。几条替代路线的评估见 [方案.md](方案.md)。有两条可行的路：
@@ -586,6 +627,7 @@ keynote-mcp/
                            tts_recv.py           本机接收合成好的小块（127.0.0.1）
                            tts_pace.py           Whisper 测每块吐字速度 / 成品每 30 秒语速
                            tts_join.py           小块拼成每章 mp3 + 段落时间表.csv
+                           tts_remap.py          改稿重切块后，已合成的块按文字相同搬到新块号，列出还要合成的
                            tts_check_speed.py    逐句测 TTS 配音的语速（不用 GPU）
                            xhs_longform.py       文稿 docx 做成小红书长文导入用的 docx，超 10000 字（每图算 140）按章节拆篇
                            xhs_pages.py          文稿 docx 排成小红书 3:4 长图，按 18 张一篇拆（备用）
@@ -602,6 +644,16 @@ keynote-mcp/
                            extract_svgs.py       把 pptx 里的 SVG 图片连同位置导出来，交给 Mac 重做
                            images_manifest.py    pptx 里每张图 → 原图文件（KMCP_FILE 标签 / 缩略图相关性）、位置、是否被压缩
                            chart_layers.py       曲线图拆成底图 + 曲线原像素层（给擦除动画；两边都能用，见 MTF页规范.md）
+    video/               长片后期（两边都能用，见「长片后期」一节）：
+                           hold_scan.py          逐镜量镜尾静止和黑场
+                           grab_still.py         从分段视频挑一帧做截图（避开淡出和黑场）
+                           collect_sections.py   manim 分段按镜头表硬链接收片 + clips.csv
+                           fcpxml.py             clips.csv + 配音 / 配乐 → FCPXML 1.9，独立解析自检（也是库）
+                           verify_fcpxml.py      用 OpenTimelineIO、FilmCraft 交叉核对 FCPXML
+                           bgm_pick.py           配乐提特征、按预告起伏滑窗打分挑入点
+                           bgm_mix.py            一版试配：落点对齐、归一、旁白处压低、限幅
+                           beatmap.py            拍点、速度、拍子、重音（卡点用）
+                           audio_util.py         上面几个共用的音频函数
   manim_3b1b/            另一种做画面的方法：manim 讲解动画（3b1b 流派），说明见 manim_3b1b/README.md
     工作流.md              人和 agent 一起做：七步、两道关口、分镜表、审片单、配音对时
     style3b1b.py           底色、颜色分工、边距、推近 / 拉远的记账、镜片画法；导入时把 TinyTeX 补进 PATH
@@ -612,6 +664,8 @@ keynote-mcp/
     fastrender.py          4K60 出片的加速启动器（H.265 NVENC 默认）；prender.py 把一个场景拆给几个进程并行画
     slots.py               机器级渲染名额，几个会话同时出片时排队
     grab.py                从 mp4 抽帧拼检查图
+    raster.py              低分辨率地形 / 热图按渲染分辨率平滑放大再分带（4K 不出锯齿）
+    crop_guard.py          扫描页、线图的裁切框按墨迹修正（不切半行字）
     templates/分镜表.md    分镜表模板
     examples/              范例：追一条光线、阻尼最小二乘、双胶合、镜号演示、LaTeX 与 mathtext 对照
   经验/                   每一期的协作经验

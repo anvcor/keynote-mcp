@@ -55,7 +55,8 @@ if mode == "chunks":
     chunks = json.load(open(os.path.join(folder, "chunks.json"), encoding="utf-8"))
     res = {}
     for c in chunks:
-        p = sorted(glob.glob(os.path.join(folder, "takes", c["id"] + "*.mp3")))[-1]
+        p = sorted(f for f in glob.glob(os.path.join(folder, "takes", c["id"] + "*.mp3"))
+                   if re.fullmatch(re.escape(c["id"]) + "[a-z]?[.]mp3", os.path.basename(f)))[-1]
         ws, _ = words(p)
         gaps = [max(0, ws[i + 1].start - ws[i].end) for i in range(len(ws) - 1)]
         speak = (ws[-1].end - ws[0].start) - sum(g for g in gaps if g > 0.15)

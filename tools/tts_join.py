@@ -8,7 +8,7 @@
   （文件,段落,图,开始秒,结束秒,开头），tts_srt.py 和剪辑都用它。
 需要 numpy、imageio-ffmpeg。
 """
-import argparse, csv, glob, json, os, subprocess
+import argparse, csv, glob, json, os, re, subprocess
 import numpy as np, imageio_ffmpeg
 
 ap = argparse.ArgumentParser()
@@ -31,7 +31,8 @@ def trim(x, thr=0.01, pad=0.04):
     return x[max(0, idx[0] - int(pad * SR)): min(len(x), idx[-1] + int(pad * SR))]
 
 def take(cid):
-    fs = sorted(glob.glob(os.path.join(takes, cid + "*.mp3")))
+    fs = sorted(f for f in glob.glob(os.path.join(takes, cid + "*.mp3"))
+                if re.fullmatch(re.escape(cid) + r"[a-z]?\.mp3", os.path.basename(f)))
     if not fs:
         raise SystemExit(f"缺少 {cid}.mp3")
     return fs[-1]
